@@ -26,7 +26,9 @@
 /* SPDX-License-Identifier: MIT */
 /*--------------------------------------------------------------------------------------------------------------------*/
 #include <ctype.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "g2basic.h"
 
@@ -34,6 +36,52 @@
 
 /** @brief Maximum length of input lines from user */
 #define MAX_LINE_LENGTH 256
+
+/** @brief Nonzero while g2basic_parse() runs */
+static volatile sig_atomic_t interpreter_busy = 0;
+/** @brief Set by Ctrl-C while the interpreter runs */
+static volatile sig_atomic_t break_requested = 0;
+
+/*--------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * @brief Ctrl-C handler: stops a running program, or exits at the prompt
+ */
+static void on_interrupt(int signal_number) {
+    (void)signal_number;
+    if (!interpreter_busy) {
+        _Exit(0);
+    }
+    break_requested = 1;
+    signal(SIGINT, on_interrupt);
+}
+
+/*--------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * @brief Break check passed to g2basic_set_break_check()
+ */
+static int basic_should_break(void) {
+    if (break_requested) {
+        break_requested = 0;
+        return 1;
+    }
+    return 0;
+}
+
+/*--------------------------------------------------------------------------------------------------------------------*/
+
+/**
+ * @brief Line reader passed to g2basic_set_input() for INPUT
+ */
+static int basic_read_line(char* buffer, size_t size) {
+    fflush(stdout);
+    if (!fgets(buffer, (int)size, stdin) || break_requested) {
+        break_requested = 0;
+        return 1;  // End of input or Ctrl-C stops INPUT
+    }
+    return 0;
+}
 
 /*--------------------------------------------------------------------------------------------------------------------*/
 
@@ -86,10 +134,13 @@ int main(int argc, char* argv[]) {
     char line[MAX_LINE_LENGTH];
 
     g2basic_init(basic_print);
+    g2basic_set_input(basic_read_line);
+    g2basic_set_break_check(basic_should_break);
+    signal(SIGINT, on_interrupt);
 
     printf(
-        "G2BASIC Interpreter with line numbers. Ctrl-C/Ctrl-D/Ctrl-Z to "
-        "exit.\n\n");
+        "G2BASIC Interpreter with line numbers. Ctrl-C stops a program; "
+        "Ctrl-C at the prompt or Ctrl-D exits.\n\n");
 
     while (1) {
         printf("> ");
@@ -103,7 +154,10 @@ int main(int argc, char* argv[]) {
 
         double val;
         const char* error = NULL;
+        break_requested = 0;
+        interpreter_busy = 1;
         g2basic_parse(line, &val, &error);
+        interpreter_busy = 0;
         if (error) {
             printf("Error: %s\n", error);
         }

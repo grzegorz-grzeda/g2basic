@@ -16,6 +16,8 @@ is no tokenizer, bytecode, or syntax tree.
 | `src/g2basic_math_none.c` | Only `min` and `max` |
 | `examples/interactive/` | Standard-input REPL used for manual and CI testing |
 | `tests/check_math.py` | Accuracy and linkage checks for both math backends |
+| `tests/check_nesting.py` | Nesting-limit checks through the interactive example |
+| `tests/check_terminal.py` | Strings, `:`, `REM`, `INPUT`, errors, and break through the interactive example |
 | `docs/` | Guides and the Doxygen main page, theme, and header |
 
 CMake compiles `g2basic.c` and exactly one backend into the `g2basic` library.
@@ -29,9 +31,14 @@ The backend is chosen at configure time, not with preprocessor definitions.
    first word and handled directly.
 2. **Program lines.** A leading number is parsed with `strtol`. The rest of the
    line is copied into the program store, or the numbered line is deleted.
-3. **Immediate statements.** Anything else goes to the statement parser.
+3. **Immediate lines.** Anything else runs through the same executor as `RUN`,
+   as a temporary line with the internal number -3, so loops, subroutines,
+   and jumps into the stored program work from the prompt.
 
-The statement parser is recursive descent over the source text:
+The executor splits a line into statements at each `:` outside a string
+literal (`REM` runs to the end of the line), copies one statement at a time into
+a reusable heap buffer, and hands it to the statement parser, which is
+recursive descent over that text:
 
 ```text
 statement  := keyword-statement | assignment | expr
@@ -57,25 +64,30 @@ per program.
 | Variables | Singly linked list of name and `double` | New names are inserted at the head. NaN marks "undefined". |
 | Functions | Singly linked list of name, argument count, and C pointer | Duplicate names are rejected. |
 | Program | Singly linked list sorted by line number | Each line holds a heap copy of its text. |
-| FOR stack | Linked list of variable, bounds, step, and `FOR` line | Pushed by `FOR`, popped when `NEXT` finishes the loop. |
-| GOSUB stack | Linked list of return line numbers | -2 means "end of program". |
-| Jump target | Integer set by `GOTO`, `GOSUB`, `RETURN`, `IF ... THEN n`, `NEXT`, and `END` | -1 means none; -2 means stop. |
+| FOR stack | Linked list of variable, bounds, step, and `FOR` position | Pushed by `FOR`, popped when `NEXT` finishes the loop. |
+| GOSUB stack | Linked list of return positions | Each is a line number and a statement index in that line. |
+| Jump target | Line number and statement index set by `GOTO`, `GOSUB`, `RETURN`, `IF ... THEN n`, `NEXT`, and `END` | Line -1 means none; -2 means stop. |
+| Skip flag | Set by `IF` when its condition is false | The executor moves to the next line. |
 
 Lookups are linear searches, so a program with many lines or variables slows
 jumps and variable access proportionally.
 
 ## Running a program
 
-`RUN` clears the FOR and GOSUB stacks, then walks the sorted program list. For
-each line it re-parses the text and executes it. After each line, the runner
-checks the jump target: -1 moves to the next line, -2 stops, and any other value
-jumps to that line or reports `Error: line N not found`.
+`RUN` clears the FOR and GOSUB stacks, then hands the first program line to the
+executor. Its position is a line and a statement index within that line.
+Before each statement it calls the host's break check, if any, and stops with
+`Break in line N` when it returns nonzero. After each statement it checks the
+jump target: none moves to the next statement, -2 stops, and any other value
+continues at that line and statement index, or reports `line N not found`. A
+statement index past the end of a line continues with the next line, so
+returning after the last statement of the program ends it.
 
 Loops and subroutines are expressed with that jump target. `NEXT` jumps to the
-line after the recorded `FOR` line while the loop continues. `GOSUB` records the
-line after the current one, and `RETURN` jumps there. Because jumps name line
-numbers, `FOR` and `GOSUB` must be the only statement on their line, which the
-single-statement line format already ensures.
+statement after the recorded `FOR` while the loop continues. `GOSUB` records
+the statement after itself, and `RETURN` jumps there. Statement positions are
+found by scanning the line text again, so a jump costs time proportional to
+the line length.
 
 ## Output
 
@@ -98,14 +110,11 @@ fixed upper bound.
 
 These are current behaviors, documented so hosts can plan for them:
 
-- A failing `PRINT` writes `!` to `stdout` with `printf`, bypassing the output
-  callback.
 - `g2basic_parse()` writes through `result` and `error` without checking for
   `NULL`, and leaves `error` unset for out-of-range line numbers.
 - `RUN` reports failure only through output; its return value is always 3.
 - Allocation failures when storing a line or assigning a variable are ignored.
 - The no-math backend still registers `min` and `max`.
-- `g2basic.c` has an unused parameter and an unused variable, so it does not
-  compile with `-Wall -Wextra -Werror`. CMake's
-  `add_compile_options(... -Werror)` call comes after the library target is
-  created, so it applies only to the example, not to the library.
+- CMake's `add_compile_options(... -Werror)` call comes after the library
+  target is created, so it applies only to the example, not to the library.
+  The library itself compiles cleanly with `-Wall -Wextra -Wpedantic -Werror`.

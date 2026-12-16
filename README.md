@@ -5,16 +5,19 @@
 
 G2Basic is a small BASIC interpreter written in C for microcontrollers and other
 embedded hosts. A host passes it one line at a time: numbered lines build a
-stored program, and other lines run immediately. All values are numbers.
+stored program, and other lines run immediately. All values are numbers;
+string literals can be printed.
 
 - Line-numbered programs with `LIST`, `RUN`, and `NEW`
-- Assignments, arithmetic expressions, and `PRINT`
+- Assignments, arithmetic expressions, `PRINT` with string literals and `;`,
+  `INPUT`, `REM`, and several statements per line with `:`
 - `IF ... THEN`, `FOR ... NEXT` with `STEP`, `GOTO`, `GOSUB` and `RETURN`, `END`
 - Custom C functions callable from BASIC, plus optional math built-ins, with or
   without libm
 - Heap-allocated state with no fixed limit on program size, and a configurable
   nesting limit that bounds stack use
-- Output through host callbacks
+- Output, `INPUT` lines, and Ctrl-C break through host callbacks, ready for a
+  serial terminal or telnet console
 
 ## Quick start
 

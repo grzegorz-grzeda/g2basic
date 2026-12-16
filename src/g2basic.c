@@ -57,6 +57,21 @@
 #define G2BASIC_MAX_NESTING 32
 #endif
 
+/* Size of the line buffer INPUT passes to the host's line reader. It lives on
+ * the C stack while INPUT runs; override with -DG2BASIC_INPUT_BUFFER_SIZE. */
+#ifndef G2BASIC_INPUT_BUFFER_SIZE
+#define G2BASIC_INPUT_BUFFER_SIZE 128
+#endif
+
+/** @brief Maximum number of variables one INPUT statement can read */
+#define MAX_INPUT_VARS 8
+
+/* Jump targets: -1 means no jump and -2 ends the program. The immediate line
+ * uses its own line number, outside the 0 to 65535 range of program lines. */
+#define NO_JUMP (-1)
+#define END_OF_PROGRAM (-2)
+#define IMMEDIATE_LINE_NUMBER (-3)
+
 /*--------------------------------------------------------------------------------------------------------------------*/
 /* BASIC Language Keywords - These define the supported BASIC language elements
  */
@@ -81,6 +96,10 @@
 #define G2BASIC_KEYWORD_RETURN "RETURN"
 /** @brief END statement keyword for program termination */
 #define G2BASIC_KEYWORD_END "END"
+/** @brief INPUT statement keyword for reading numbers from the host */
+#define G2BASIC_KEYWORD_INPUT "INPUT"
+/** @brief REM statement keyword for comments */
+#define G2BASIC_KEYWORD_REM "REM"
 
 /*--------------------------------------------------------------------------------------------------------------------*/
 
@@ -177,6 +196,7 @@ typedef struct ForLoop {
     double end_value;    /**< Ending value for the loop */
     double step_value;   /**< Step increment (default 1, can be negative) */
     int for_line_number; /**< Line number of the FOR statement */
+    int for_stmt_index;  /**< Index of the FOR statement within its line */
     struct ForLoop*
         next; /**< Pointer to next loop in the stack (linked list) */
 } ForLoop;
@@ -195,11 +215,12 @@ typedef struct ForLoop {
  *
  * @note GOSUB calls support unlimited nesting depth
  * @note Each GOSUB must have a corresponding RETURN statement
- * @note The return line number can be -2 to indicate end of program
+ * @note Returning past the last statement of the program ends it
  */
 typedef struct GosubStackEntry {
     int return_line_number; /**< Line number to return to after RETURN statement
                              */
+    int return_stmt_index; /**< Statement index within that line to resume at */
     struct GosubStackEntry*
         next; /**< Pointer to next entry in the stack (linked list) */
 } GosubStackEntry;
@@ -211,16 +232,26 @@ static Variable* variables_head = NULL; /**< Head of variables linked list */
 static Function* functions_head = NULL; /**< Head of functions linked list */
 static ProgramLine* program_head =
     NULL;                    /**< Head of program lines linked list */
-static int goto_target = -1; /**< Target line number for GOTO (-1 = no jump) */
+static int goto_target = NO_JUMP; /**< Target line of a pending jump */
+static int goto_stmt = 0; /**< Statement index within the target line */
+static bool skip_rest_of_line = false; /**< Set by a false IF condition */
 static ForLoop* for_stack_head =
     NULL; /**< Head of FOR loops stack (linked list) */
-static int current_line_index = -1; /**< Current executing line index */
+static int current_line_index = -1; /**< Current executing line number */
+static int current_stmt_index = 0;  /**< Current statement within that line */
 static GosubStackEntry* gosub_stack_head =
     NULL; /**< Head of GOSUB stack (linked list) */
 
 // Print function pointer for output
 static void (*print_function)(const char* str) =
     NULL; /**< User-provided print function for output */
+static int (*input_function)(char* buffer, size_t size) =
+    NULL; /**< User-provided line reader for INPUT */
+static int (*break_function)(void) =
+    NULL; /**< User-provided check that stops a running program */
+
+static char* statement_buffer = NULL; /**< Copy of the statement being run */
+static size_t statement_capacity = 0; /**< Allocated size of that buffer */
 
 /*--------------------------------------------------------------------------------------------------------------------*/
 
@@ -275,7 +306,11 @@ typedef struct Keyword {
    statement := assignment | print_stmt | goto_stmt | if_stmt | for_stmt |
    next_stmt | gosub_stmt | return_stmt | expr
    assignment := VARIABLE '=' expr
-   print_stmt := 'PRINT' expr_list
+   line := statement (':' statement)*   (':' inside a string does not split)
+   print_stmt := 'PRINT' [print_item ((',' | ';') print_item)* [',' | ';']]
+   print_item := STRING | expr
+   input_stmt := 'INPUT' [STRING (';' | ',')] VARIABLE (',' VARIABLE)*
+   rem_stmt := 'REM' any text up to the end of the line
    goto_stmt := 'GOTO' NUMBER
    gosub_stmt := 'GOSUB' NUMBER
    return_stmt := 'RETURN'
@@ -318,6 +353,10 @@ static double parse_return_statement(Parser* p);
 /*--------------------------------------------------------------------------------------------------------------------*/
 static double parse_end_statement(Parser* p);
 /*--------------------------------------------------------------------------------------------------------------------*/
+static double parse_input_statement(Parser* p);
+/*--------------------------------------------------------------------------------------------------------------------*/
+static double parse_rem_statement(Parser* p);
+/*--------------------------------------------------------------------------------------------------------------------*/
 static const Keyword keywords[] = {
     {G2BASIC_KEYWORD_PRINT, parse_print_statement},
     {G2BASIC_KEYWORD_GOTO, parse_goto_statement},
@@ -327,6 +366,8 @@ static const Keyword keywords[] = {
     {G2BASIC_KEYWORD_GOSUB, parse_gosub_statement},
     {G2BASIC_KEYWORD_RETURN, parse_return_statement},
     {G2BASIC_KEYWORD_END, parse_end_statement},
+    {G2BASIC_KEYWORD_INPUT, parse_input_statement},
+    {G2BASIC_KEYWORD_REM, parse_rem_statement},
     {NULL, NULL}  // Sentinel
 };
 /*--------------------------------------------------------------------------------------------------------------------*/
@@ -346,6 +387,28 @@ static void safe_printf(const char* format, ...) {
         vsnprintf(buffer, sizeof(buffer), format, args);
         va_end(args);
         print_function(buffer);
+    }
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+/* Print len bytes of text that need not be NUL-terminated, in chunks small
+ * enough for a stack buffer. */
+static void print_span(const char* text, size_t len) {
+    char chunk[64];
+    while (len > 0) {
+        size_t n = len < sizeof(chunk) - 1 ? len : sizeof(chunk) - 1;
+        memcpy(chunk, text, n);
+        chunk[n] = '\0';
+        safe_print(chunk);
+        text += n;
+        len -= n;
+    }
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+static void print_number_value(double value) {
+    if (print_function != NULL && number_output != NULL) {
+        number_output(value);
+    } else {
+        safe_printf("%.*g", 15, value);
     }
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
@@ -549,17 +612,6 @@ static ProgramLine* find_program_line(int line_number) {
     return NULL;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-static ProgramLine* find_next_program_line(int line_number) {
-    ProgramLine* current = program_head;
-    while (current != NULL) {
-        if (current->line_number > line_number) {
-            return current;
-        }
-        current = current->next;
-    }
-    return NULL;
-}
-/*--------------------------------------------------------------------------------------------------------------------*/
 static void insert_program_line_sorted(int line_number, const char* text) {
     ProgramLine* existing = find_program_line(line_number);
     if (existing != NULL) {
@@ -686,49 +738,176 @@ static void insert_program_line(int line_number, const char* text) {
     insert_program_line_sorted(line_number, text);
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-static int run_program(void) {
-    goto_target = -1;
-    clear_all_for_loops();
-    clear_all_gosub_stack();
-
-    ProgramLine* current_line = program_head;
-
-    while (current_line != NULL) {
-        current_line_index = current_line->line_number;
-        double result;
-
-        const char* p = current_line->text;
-        while (isspace((unsigned char)*p)) {
-            p++;
+static bool is_keyword(const char* input, const char* command);
+/*--------------------------------------------------------------------------------------------------------------------*/
+/* Return the end of the statement starting at s: the next ':' outside a
+ * string, or the end of the line. REM runs to the end of the line. */
+static const char* statement_end(const char* s) {
+    if (is_keyword(s, G2BASIC_KEYWORD_REM)) {
+        return s + strlen(s);
+    }
+    bool in_string = false;
+    while (*s != '\0' && (in_string || *s != ':')) {
+        if (*s == '"') {
+            in_string = !in_string;
         }
-
-        const char* error = NULL;
-        int ret = g2basic_eval(current_line->text, &result, &error);
-        if (ret != 0) {
-            safe_printf("Error in line %d: %s\n", current_line->line_number,
-                        error ? error : "Unknown error");
-            return -1;
+        s++;
+    }
+    return s;
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+/* Find statement number index (from 0) in a line. Returns its start and sets
+ * *end, or returns NULL when the line has fewer statements. */
+static const char* find_statement(const char* text,
+                                  int index,
+                                  const char** end) {
+    const char* s = text;
+    for (int i = 0;; i++) {
+        s = skip_ws(s);
+        if (*s == '\0') {
+            return NULL;
         }
+        const char* e = statement_end(s);
+        if (i == index) {
+            *end = e;
+            return s;
+        }
+        if (*e == '\0') {
+            return NULL;
+        }
+        s = e + 1;  // Skip ':'
+    }
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+/* Copy one statement into the reusable statement buffer. */
+static const char* copy_statement(const char* start, size_t len) {
+    if (len + 1 > statement_capacity) {
+        size_t capacity = len + 1 < 64 ? 64 : len + 1;
+        char* buffer = (char*)realloc(statement_buffer, capacity);
+        if (buffer == NULL) {
+            return NULL;
+        }
+        statement_buffer = buffer;
+        statement_capacity = capacity;
+    }
+    memcpy(statement_buffer, start, len);
+    statement_buffer[len] = '\0';
+    return statement_buffer;
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+/* Run statements from statement stmt of line, following jumps, until the end
+ * of the program or an END. immediate is the line typed without a line number,
+ * or NULL during RUN.
+ *
+ * Returns 0 on success, -1 for an error in the immediate line (*error set),
+ * or 1 when an error or break was already reported through the output. */
+static int execute_from(ProgramLine* line,
+                        int stmt,
+                        ProgramLine* immediate,
+                        double* last_value,
+                        const char** error) {
+    goto_target = NO_JUMP;
+    goto_stmt = 0;
+    skip_rest_of_line = false;
 
-        if (goto_target != -1) {
-            if (goto_target == -2) {
-                break;
-            }
-
-            ProgramLine* target_line = find_program_line(goto_target);
-            if (target_line == NULL) {
-                safe_printf("Error: line %d not found\n", goto_target);
-                return -1;
-            }
-
-            goto_target = -1;            // Reset GOTO target
-            current_line = target_line;  // Jump to target line
+    while (line != NULL) {
+        const char* end = NULL;
+        const char* start = find_statement(line->text, stmt, &end);
+        if (start == NULL) {
+            line = line->next;
+            stmt = 0;
             continue;
         }
 
-        current_line = current_line->next;  // Move to next line
+        if (break_function != NULL && break_function()) {
+            if (line == immediate) {
+                safe_print("Break\n");
+            } else {
+                safe_printf("Break in line %d\n", line->line_number);
+            }
+            return 1;
+        }
+
+        current_line_index = line->line_number;
+        current_stmt_index = stmt;
+
+        if (end > start) {
+            const char* text = copy_statement(start, (size_t)(end - start));
+            const char* message = NULL;
+            double value = 0.0;
+            if (text == NULL) {
+                message = "out of memory";
+            } else if (g2basic_eval(text, &value, &message) != 0) {
+                if (message == NULL) {
+                    message = "Unknown error";
+                }
+            } else {
+                *last_value = value;
+            }
+
+            if (message != NULL) {
+                if (line == immediate) {
+                    *error = message;
+                    return -1;
+                }
+                safe_printf("Error in line %d: %s\n", line->line_number,
+                            message);
+                return 1;
+            }
+        }
+
+        if (goto_target != NO_JUMP) {
+            if (goto_target == END_OF_PROGRAM) {
+                goto_target = NO_JUMP;
+                return 0;
+            }
+
+            ProgramLine* target = NULL;
+            if (immediate != NULL && goto_target == immediate->line_number) {
+                target = immediate;
+            } else {
+                target = find_program_line(goto_target);
+            }
+            if (target == NULL) {
+                static char msg[32];
+                snprintf(msg, sizeof(msg), "line %d not found", goto_target);
+                goto_target = NO_JUMP;
+                if (line == immediate) {
+                    *error = msg;
+                    return -1;
+                }
+                safe_printf("Error in line %d: %s\n", line->line_number, msg);
+                return 1;
+            }
+
+            line = target;
+            stmt = goto_stmt;
+            goto_target = NO_JUMP;
+            goto_stmt = 0;
+            skip_rest_of_line = false;
+            continue;
+        }
+
+        if (skip_rest_of_line) {
+            skip_rest_of_line = false;
+            line = line->next;
+            stmt = 0;
+            continue;
+        }
+
+        stmt++;
     }
-    return 0;  // Success
+    return 0;
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+static int run_program(void) {
+    clear_all_for_loops();
+    clear_all_gosub_stack();
+
+    double last_value = 0.0;
+    const char* error = NULL;
+    return execute_from(program_head, 0, NULL, &last_value, &error) == 0 ? 0
+                                                                         : -1;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
 static bool is_keyword(const char* input, const char* command) {
@@ -766,42 +945,55 @@ static bool handle_basic_command(const char* input) {
     return false;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-static double parse_print_statement(Parser* p) {
-    if (*p->s == '\0') {
-        safe_print("\n");
-        return 0.0;
+/* Parse a string literal at p->s, which must point at '"'. Sets *text and *len
+ * to its contents and leaves p->s after the closing quote. */
+static bool parse_string_literal(Parser* p, const char** text, size_t* len) {
+    const char* begin = p->s + 1;
+    const char* end = strchr(begin, '"');
+    if (end == NULL) {
+        p->err = "unterminated string";
+        return false;
     }
+    *text = begin;
+    *len = (size_t)(end - begin);
+    p->s = end + 1;
+    return true;
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+static double parse_print_statement(Parser* p) {
+    bool newline = true;
 
-    int first = 1;
-    do {
-        if (!first) {
-            safe_print(" ");  // Space between expressions
-        }
-        first = 0;
-
-        double value = parse_expr(p);
-        if (p->err) {
-            printf("!\n");
-            return NAN;
-        }
-
-        if (print_function != NULL && number_output != NULL) {
-            number_output(value);
+    p->s = skip_ws(p->s);
+    while (*p->s != '\0') {
+        if (*p->s == '"') {
+            const char* text = NULL;
+            size_t len = 0;
+            if (!parse_string_literal(p, &text, &len)) {
+                return NAN;
+            }
+            print_span(text, len);
         } else {
-            safe_printf("%.*g", 15, value);
+            double value = parse_expr(p);
+            if (p->err) {
+                return NAN;
+            }
+            print_number_value(value);
         }
 
         p->s = skip_ws(p->s);
         if (*p->s == ',') {
-            p->s++;  // consume comma
-            p->s = skip_ws(p->s);
-        } else {
-            break;
+            safe_print(" ");  // Comma separates items with one space
+        } else if (*p->s != ';') {
+            break;  // Anything else is checked by the caller
         }
-    } while (*p->s != '\0');
+        p->s = skip_ws(p->s + 1);
+        newline = (*p->s != '\0');  // A trailing separator keeps the line
+    }
 
-    safe_print("\n");  // End with newline
-    return 0.0;        // PRINT statements don't return meaningful values
+    if (newline) {
+        safe_print("\n");
+    }
+    return 0.0;  // PRINT statements don't return meaningful values
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
 static double parse_goto_statement(Parser* p) {
@@ -822,6 +1014,7 @@ static double parse_goto_statement(Parser* p) {
 
     // Set the goto target
     goto_target = (int)target_line;
+    goto_stmt = 0;
 
     return 0.0;  // GOTO statements don't return meaningful values
 }
@@ -903,6 +1096,7 @@ static double parse_if_statement(Parser* p) {
 
             p->s = endptr;
             goto_target = (int)target_line;
+            goto_stmt = 0;
             return 0.0;
         } else {
             if (!enter_nesting(p)) {
@@ -913,10 +1107,9 @@ static double parse_if_statement(Parser* p) {
             return value;
         }
     } else {
-        // Condition is false, skip the THEN part
-        // Just advance to end of line (we'll ignore the THEN part)
-        while (*p->s != '\0')
-            p->s++;
+        // Condition is false: skip the THEN part and the rest of the line
+        p->s += strlen(p->s);
+        skip_rest_of_line = true;
         return 0.0;
     }
 }
@@ -1004,6 +1197,7 @@ static double parse_for_statement(Parser* p) {
     loop->step_value = step_val;
     loop->for_line_number =
         current_line_index;  // Use current executing line number
+    loop->for_stmt_index = current_stmt_index;
 
     // Push to head of linked list (stack behavior)
     loop->next = for_stack_head;
@@ -1066,12 +1260,10 @@ static double parse_next_statement(Parser* p) {
         // Update variable and jump back to the line AFTER the FOR statement
         set_variable(var_name, current_val);
 
-        // Find the next line after the FOR statement
-        ProgramLine* next_line = find_next_program_line(loop->for_line_number);
-        if (next_line != NULL) {
-            goto_target = next_line->line_number;
-        }
-        // If no next line found, continue to end of program
+        // Continue with the statement after FOR; the executor moves on to
+        // the next line when FOR was the last statement of its line
+        goto_target = loop->for_line_number;
+        goto_stmt = loop->for_stmt_index + 1;
     } else {
         // Loop finished, pop from stack and free memory
         for_stack_head = loop->next;
@@ -1110,16 +1302,14 @@ static double parse_gosub_statement(Parser* p) {
         return NAN;
     }
 
-    ProgramLine* next_line = find_next_program_line(current_line_index);
-    if (next_line != NULL) {
-        entry->return_line_number = next_line->line_number;
-    } else {
-        entry->return_line_number = -2;
-    }
+    // Return to the statement after GOSUB, in this line or the next one
+    entry->return_line_number = current_line_index;
+    entry->return_stmt_index = current_stmt_index + 1;
 
     entry->next = gosub_stack_head;
     gosub_stack_head = entry;
     goto_target = (int)target_line;
+    goto_stmt = 0;
 
     return 0.0;
 }
@@ -1131,25 +1321,128 @@ static double parse_return_statement(Parser* p) {
     }
 
     GosubStackEntry* entry = gosub_stack_head;
-    int return_line_number = entry->return_line_number;
+    goto_target = entry->return_line_number;
+    goto_stmt = entry->return_stmt_index;
     gosub_stack_head = entry->next;
     free(entry);
-
-    // Jump back to the return address
-    if (return_line_number == -2) {
-        // Return past end of program - stop execution
-        goto_target = -2;  // Special value to indicate end of program
-    } else {
-        goto_target = return_line_number;
-    }
 
     return 0.0;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
 static double parse_end_statement(Parser* p) {
-    goto_target = -2;  // Special value to indicate end of program
+    (void)p;
+    goto_target = END_OF_PROGRAM;
 
     return 0.0;
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+static double parse_rem_statement(Parser* p) {
+    p->s += strlen(p->s);  // The comment runs to the end of the line
+    return 0.0;
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+/* Parse count comma-separated numbers typed for INPUT. Returns false when the
+ * line has too few, too many, or invalid values. */
+static bool parse_input_values(const char* line, double values[], int count) {
+    const char* s = line;
+    for (int i = 0; i < count; i++) {
+        s = skip_ws(s);
+        char* endptr = NULL;
+        double value = strtod(s, &endptr);
+        if (endptr == s || isnan(value)) {
+            return false;
+        }
+        values[i] = value;
+        s = skip_ws(endptr);
+        if (i < count - 1) {
+            if (*s != ',') {
+                return false;
+            }
+            s++;
+        }
+    }
+    return *skip_ws(s) == '\0';
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+static double parse_input_statement(Parser* p) {
+    char* names[MAX_INPUT_VARS];
+    double values[MAX_INPUT_VARS];
+    char buffer[G2BASIC_INPUT_BUFFER_SIZE];
+    const char* prompt = NULL;
+    size_t prompt_len = 0;
+    bool question_mark = true;
+    int count = 0;
+
+    if (input_function == NULL) {
+        p->err = "INPUT not supported by host";
+        return NAN;
+    }
+
+    p->s = skip_ws(p->s);
+    if (*p->s == '"') {
+        if (!parse_string_literal(p, &prompt, &prompt_len)) {
+            return NAN;
+        }
+        p->s = skip_ws(p->s);
+        if (*p->s == ',') {
+            question_mark = false;  // INPUT "prompt", X prints no "? "
+        } else if (*p->s != ';') {
+            p->err = "expected ';' or ',' after INPUT prompt";
+            return NAN;
+        }
+        p->s = skip_ws(p->s + 1);
+    }
+
+    while (true) {
+        if (!is_alpha_or_underscore(*p->s)) {
+            p->err = "expected variable name after INPUT";
+            break;
+        }
+        if (count >= MAX_INPUT_VARS) {
+            p->err = "too many INPUT variables";
+            break;
+        }
+        names[count] = parse_identifier(p);
+        if (names[count] == NULL) {
+            p->err =
+                "failed to parse variable name or memory allocation failed";
+            break;
+        }
+        count++;
+        p->s = skip_ws(p->s);
+        if (*p->s != ',') {
+            break;
+        }
+        p->s = skip_ws(p->s + 1);
+    }
+
+    while (p->err == NULL) {
+        if (prompt != NULL) {
+            print_span(prompt, prompt_len);
+        }
+        if (question_mark) {
+            safe_print("? ");
+        }
+        buffer[0] = '\0';
+        if (input_function(buffer, sizeof(buffer)) != 0) {
+            p->err = "input interrupted";
+            break;
+        }
+        buffer[sizeof(buffer) - 1] = '\0';
+        buffer[strcspn(buffer, "\r\n")] = '\0';
+        if (parse_input_values(buffer, values, count)) {
+            for (int i = 0; i < count; i++) {
+                set_variable(names[i], values[i]);
+            }
+            break;
+        }
+        safe_print("?Redo from start\n");
+    }
+
+    for (int i = 0; i < count; i++) {
+        free(names[i]);
+    }
+    return p->err ? NAN : 0.0;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
 static const char* skip_ws(const char* p) {
@@ -1186,7 +1479,6 @@ static void expect(Parser* p, char c) {
 /*--------------------------------------------------------------------------------------------------------------------*/
 static double parse_number(Parser* p) {
     p->s = skip_ws(p->s);
-    const char* beg = p->s;
     // Accept optional digits, dot, digits, exponent, etc., via strtod
     char* endptr = NULL;
     double v = strtod(p->s, &endptr);
@@ -1430,9 +1722,19 @@ void g2basic_set_number_output(void (*print_number)(double value)) {
     number_output = print_number;
 }
 
+void g2basic_set_input(int (*read_line)(char* buffer, size_t size)) {
+    input_function = read_line;
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
+void g2basic_set_break_check(int (*should_break)(void)) {
+    break_function = should_break;
+}
+/*--------------------------------------------------------------------------------------------------------------------*/
 void g2basic_init(void (*print_func)(const char* str)) {
     print_function = print_func;
     number_output = NULL;
+    input_function = NULL;
+    break_function = NULL;
 
     clear_all_variables();
     clear_all_functions();
@@ -1440,8 +1742,15 @@ void g2basic_init(void (*print_func)(const char* str)) {
     clear_all_for_loops();
     clear_all_gosub_stack();
 
-    goto_target = -1;
+    free(statement_buffer);
+    statement_buffer = NULL;
+    statement_capacity = 0;
+
+    goto_target = NO_JUMP;
+    goto_stmt = 0;
+    skip_rest_of_line = false;
     current_line_index = -1;
+    current_stmt_index = 0;
     g2basic_init_math_functions();
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
@@ -1508,8 +1817,17 @@ int g2basic_parse(const char* input, double* result, const char** error) {
             return 2;  // Line stored
         }
     } else {
-        // No line number - immediate mode evaluation
-        return g2basic_eval(input, result, error);
+        // No line number - run the line immediately. It may jump into the
+        // stored program, which then runs like after RUN.
+        ProgramLine immediate = {.line_number = IMMEDIATE_LINE_NUMBER,
+                                 .text = (char*)input,
+                                 .next = NULL};
+        double last_value = 0.0;
+        if (execute_from(&immediate, 0, &immediate, &last_value, error) < 0) {
+            return -1;
+        }
+        *result = last_value;
+        return 0;
     }
 }
 /*--------------------------------------------------------------------------------------------------------------------*/

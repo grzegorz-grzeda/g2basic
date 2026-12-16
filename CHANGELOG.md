@@ -5,6 +5,42 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.2.0] - 2026-12-16
+
+### Added
+- Several statements per line, separated by `:`. Jumps now target a statement
+  within a line, so `FOR`/`NEXT` and `GOSUB`/`RETURN` work inside one line,
+  also in immediate mode.
+- String literals in `PRINT`, and `;` as a separator that prints nothing. A
+  trailing `,` or `;` suppresses the newline.
+- `INPUT ["prompt";|,] var, ...` reading numbers through a host line reader set
+  with `g2basic_set_input()`. Invalid input prints `?Redo from start`.
+- `REM` comments.
+- `g2basic_set_break_check()`: a host callback checked before every statement
+  that stops a running program with `Break in line N`, for example on Ctrl-C.
+- The interactive example supports `INPUT` and stops programs on Ctrl-C.
+- `tests/check_terminal.py`, run in the Linux CI workflow.
+
+### Changed
+- **Breaking:** `INPUT` and `REM` are keywords, so they can no longer be used
+  as variable names.
+- **Breaking:** A trailing `,` in `PRINT` now prints a space and keeps the line
+  open instead of printing a newline.
+- **Breaking:** An `IF` whose condition is false now also skips the statements
+  after `:` on its line.
+- **Breaking:** A jump to a missing line is reported as
+  `Error in line N: line M not found` instead of `Error: line M not found`.
+- **Breaking:** An immediate `GOTO n` or `GOSUB n` now runs the stored program
+  from line `n` instead of doing nothing.
+- An empty immediate line now succeeds instead of failing with
+  `expected number`.
+
+### Fixed
+- A `PRINT` whose expression fails reports the error through the output
+  callback (`Error in line N: ...` or the immediate error) instead of writing
+  `!` to `stdout` with `printf`.
+- `g2basic.c` compiles without warnings under `-Wall -Wextra -Wpedantic`.
+
 ## [0.1.1] - 2026-09-29
 
 ### Fixed

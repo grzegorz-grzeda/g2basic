@@ -73,7 +73,7 @@ There is no shutdown function. Memory is released only by the next
 
 | Return | Meaning | `result` |
 | --- | --- | --- |
-| 0 | Immediate statement succeeded | Statement value (0 for statements without one) |
+| 0 | Immediate line succeeded | Value of its last statement (0 for statements without one) |
 | 1 | Line deleted (or did not exist) | Line number |
 | 2 | Line stored | Line number |
 | 3 | `LIST`, `RUN`, or `NEW` ran | 0 |
@@ -86,7 +86,9 @@ There is no shutdown function. Memory is released only by the next
 - Error strings are static. Some are rebuilt by the next call, so copy a message
   if you need it later. Never free them.
 - `RUN` reports runtime errors through the output callback, not through the
-  return value, which is 3 even when the program failed.
+  return value, which is 3 even when the program failed. The same holds for an
+  immediate line that jumps into the stored program with `GOTO` or `GOSUB`:
+  errors in stored lines are printed, and the return value is 0.
 - Pass lines without the line terminator. A trailing newline is stored as part
   of a program line and printed again by `LIST`.
 
@@ -114,8 +116,41 @@ g2basic_set_number_output(print_number);
 The formatter receives only PRINT values; separators and newlines still go to
 the text callback. `g2basic_init()` resets it.
 
-One exception: a `PRINT` whose expression fails writes `!` and a newline
-directly to `stdout` with `printf`, bypassing the callback.
+A `PRINT` whose expression fails reports the error like any other statement,
+after the values it already printed.
+
+## Input and break
+
+A host with a console, such as a serial terminal or a telnet session, can
+support `INPUT` and stop runaway programs:
+
+```c
+static int read_line(char* buffer, size_t size) {
+    // Block until the user presses Enter; echo and Backspace are up to you.
+    return console_read_line(buffer, size) ? 0 : 1;  // nonzero: interrupted
+}
+
+static int should_break(void) {
+    return console_ctrl_c_pending();  // checked before every statement
+}
+
+g2basic_init(print_text);
+g2basic_set_input(read_line);
+g2basic_set_break_check(should_break);
+```
+
+- `read_line` receives a buffer of `G2BASIC_INPUT_BUFFER_SIZE` bytes (128 by
+  default; define it when compiling `g2basic.c` to change it). It returns 0 with
+  a NUL-terminated line, or nonzero to stop `INPUT` with `input interrupted`,
+  which also stops a running program. A trailing `\r` or `\n` is removed.
+- `should_break` runs before every statement of a running program and of an
+  immediate line. Returning nonzero stops it with `Break in line N`. Keep it
+  cheap. On an RTOS it is also a good place to feed a watchdog or yield.
+- Neither callback may call a `g2basic_` function. `g2basic_init()` clears
+  both.
+- The interpreter does no line editing. The host echoes typed characters and
+  handles Backspace, which a VT100-style terminal sends as DEL (0x7F) or
+  BS (0x08), by erasing with `\b \b`.
 
 ## Custom functions
 
@@ -160,7 +195,12 @@ registers `millis()` to read its uptime clock.
   set(G2BASIC_MAX_NESTING 4 CACHE STRING "" FORCE)
   add_subdirectory(external/g2basic)
   ```
-- **Blocking.** `RUN` does not return until the program ends. A program that
-  loops forever, such as `10 GOTO 10`, never returns. There is no break hook.
+- **Blocking.** `RUN` and `INPUT` do not return until the program ends or the
+  host's reader returns. A program that loops forever, such as `10 GOTO 10`,
+  stops only through the break check; without one it never returns.
+- **Statement buffer.** Each statement is copied into a heap buffer before it
+  runs. The buffer grows to the longest statement and is freed by
+  `g2basic_init()`. If it cannot grow, the statement fails with
+  `out of memory`. `INPUT` adds its line buffer to the C stack.
 - **Floating point.** All values are `double`. On targets with software
   floating point, arithmetic is correspondingly slow.

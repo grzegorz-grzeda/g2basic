@@ -16,6 +16,8 @@
 #ifndef G2BASIC_H
 #define G2BASIC_H
 /*--------------------------------------------------------------------------------------------------------------------*/
+#include <stddef.h>
+/*--------------------------------------------------------------------------------------------------------------------*/
 /**
  * @defgroup api Embedding API
  * @brief Functions a host program calls to run BASIC.
@@ -62,6 +64,47 @@ void g2basic_init(void (*print_func)(const char* str));
  * @param print_number Number formatter, or `NULL` to restore the default.
  */
 void g2basic_set_number_output(void (*print_number)(double value));
+/** @} */
+/*--------------------------------------------------------------------------------------------------------------------*/
+/**
+ * @defgroup api_terminal Input and break
+ * @brief Reading INPUT values and stopping a running program.
+ * @{
+ */
+/**
+ * @brief Set the line reader used by the INPUT statement.
+ *
+ * INPUT prints its prompt through the text callback, then calls
+ * @p read_line once per attempt. The reader blocks until the user finishes a
+ * line, writes it to @p buffer as a NUL-terminated string, and returns 0. A
+ * trailing CR or LF is removed by the interpreter. A nonzero return, for
+ * example when the user presses Ctrl-C, stops INPUT with the error
+ * `input interrupted`, which also stops a running program.
+ *
+ * The reader runs inside g2basic_parse() and must not call any `g2basic_`
+ * function. Without a reader, INPUT fails with `INPUT not supported by host`.
+ * g2basic_init() resets it.
+ *
+ * @param read_line Line reader, or `NULL` to disable INPUT. It receives a
+ *                  buffer of @p size bytes (at least 2) owned by the
+ *                  interpreter and valid only during the call.
+ */
+void g2basic_set_input(int (*read_line)(char* buffer, size_t size));
+/**
+ * @brief Set the callback that lets the host stop a running program.
+ *
+ * `RUN` calls @p should_break before every statement. When it returns
+ * nonzero, the program stops and `Break in line N` is printed through the text
+ * callback. A typical host returns nonzero when Ctrl-C (0x03) has arrived on
+ * its console. The callback is also a convenient place to feed a watchdog or
+ * yield to other tasks. g2basic_init() resets it.
+ *
+ * The callback runs inside g2basic_parse() and must not call any `g2basic_`
+ * function.
+ *
+ * @param should_break Break check, or `NULL` to disable breaking.
+ */
+void g2basic_set_break_check(int (*should_break)(void));
 /** @} */
 /*--------------------------------------------------------------------------------------------------------------------*/
 /**
@@ -126,14 +169,17 @@ int g2basic_register_function(const char* name,
  *    With nothing after it, the numbered line is deleted. Otherwise the rest
  *    of the line is stored, replacing any line with that number. Stored text
  *    is not checked until it runs.
- * 3. Anything else is executed immediately as one statement.
+ * 3. Anything else is executed immediately. A line can hold several
+ *    statements separated by `:`; they run in order and stop at the first
+ *    error or at an `IF` whose condition is false.
  *
  * Because of rule 2, an immediate expression cannot start with a digit:
  * `2 + 3` stores line 2. Write `PRINT 2 + 3` or `(2 + 3)` instead.
  *
  * `RUN` executes the stored lines in line-number order. A runtime error stops
  * the program and is reported through the text callback as
- * `Error in line N: message`; g2basic_parse() still returns 3.
+ * `Error in line N: message`; g2basic_parse() still returns 3. The break
+ * check set by g2basic_set_break_check() can stop it between statements.
  *
  * @param input      NUL-terminated line without a line terminator. It is not
  *                   modified or retained.

@@ -99,8 +99,19 @@ This drives the interactive example (a standalone build, limit 32). It checks
 that parentheses, unary signs, function calls, and `IF ... THEN` statements
 each nest exactly `G2BASIC_MAX_NESTING` levels, and that one level deeper fails
 with `expression too deeply nested` while the interpreter keeps working. CI
-runs it after the smoke test. For behavior changes, also check the affected cases in
-the [language reference](language.md) by hand.
+runs it after the smoke test.
+
+```bash
+python3 tests/check_terminal.py
+```
+
+This also drives the interactive example. It compares exact output for string
+literals and `,`/`;` in `PRINT`, `:` separators with jumps that land mid-line,
+`REM`, `INPUT` prompts and retries, runtime errors inside `PRINT`, and missing
+jump targets. It then starts an endless loop and sends SIGINT to check that
+`Break in line N` stops it and the interpreter keeps working. CI runs it after
+the nesting test. For behavior changes, also check the affected cases in the
+[language reference](language.md) by hand.
 
 ## Formatting
 
@@ -117,7 +128,7 @@ carry Doxygen comments, grouped as follows:
 
 | Group | Contents |
 | --- | --- |
-| Embedding API (`api`) | Setup and output (`api_setup`), custom functions (`api_functions`), execution (`api_execution`) |
+| Embedding API (`api`) | Setup and output (`api_setup`), input and break (`api_terminal`), custom functions (`api_functions`), execution (`api_execution`) |
 | Internal interfaces (`internals`) | Built-in function backends (`math_backends`) |
 
 The main page, the `internals` group, and the example program are defined in

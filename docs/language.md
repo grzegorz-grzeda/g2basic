@@ -12,11 +12,20 @@ Each input line is handled in one of three ways:
 | `LIST`, `RUN`, or `NEW` | Runs the command. Text after the command word is ignored. |
 | Line number, then a statement | Stores the statement, replacing any line with that number. |
 | Line number alone | Deletes that line. |
-| Anything else | Runs the statement immediately. |
+| Anything else | Runs the line immediately. |
 
 Line numbers range from 0 to 65535. Stored text is kept as typed and is not
-checked until it runs. There is one statement per line; `:` separators are not
-supported.
+checked until it runs.
+
+A line can hold several statements separated by `:`, as in
+`10 A = 1: B = 2: PRINT A + B`. They run left to right. A `:` inside a string
+literal does not separate statements, and `REM` runs to the end of the line.
+Empty statements, such as a trailing `:`, are skipped.
+
+An immediate line can use every statement, including loops and subroutines
+within the line: `FOR I = 1 TO 3: PRINT I: NEXT I` works. `GOTO n` or `GOSUB n`
+in an immediate line runs the stored program from line `n`, keeping the
+variables and the FOR and GOSUB stacks, like `RUN` started at that line.
 
 An immediate line starting with a digit is read as a line number, so `2 + 3`
 stores line 2 as `+ 3`. Use `PRINT 2 + 3` or `(2 + 3)` for an immediate
@@ -24,15 +33,17 @@ calculation.
 
 ## Values and names
 
-- **Numbers only.** Every value is a C `double`. There are no strings, string
-  literals, or arrays; `PRINT "Hello"` fails with `expected number`.
+- **Numbers only.** Every value is a C `double`. String literals in double
+  quotes exist only in `PRINT` and as the `INPUT` prompt; there are no string
+  variables, string expressions, or arrays. A string has no escape sequences
+  and cannot contain `"`.
 - **Numeric literals** follow C `strtod`: `12`, `3.5`, `.5`, `1e3`, `1e-2`.
   Hexadecimal such as `0x1F` is also accepted.
 - **Identifiers** start with a letter or underscore, followed by letters,
   digits, or underscores. Variable and function names are case-sensitive: `x`
   and `X` are different variables, and the built-in functions are lowercase.
-- **Keywords** (`PRINT`, `IF`, `THEN`, `FOR`, `TO`, `STEP`, `NEXT`, `GOTO`,
-  `GOSUB`, `RETURN`, `END`, and the commands) are case-insensitive. A keyword
+- **Keywords** (`PRINT`, `INPUT`, `REM`, `IF`, `THEN`, `FOR`, `TO`, `STEP`,
+  `NEXT`, `GOTO`, `GOSUB`, `RETURN`, `END`, and the commands) are case-insensitive. A keyword
   must be followed by a space or the end of the line. `PRINT(1)` is read as a
   call to a function named `PRINT`.
 - **Variables** are created by assignment. Reading one that was never assigned
@@ -65,7 +76,9 @@ checks the argument count. See [built-in functions](#built-in-functions).
 | --- | --- |
 | `name = expr` | Assigns a variable (there is no `LET`). |
 | `expr` | Evaluates an expression. |
-| `PRINT expr, ...` | Prints the values separated by single spaces, then a newline. `PRINT` alone prints a newline. |
+| `PRINT item, ...` | Prints numbers and string literals; see [printing](#printing). |
+| `INPUT ["prompt";] v, ...` | Reads numbers typed by the user into variables; see [input](#input). |
+| `REM text` | Comment. Everything after `REM` to the end of the line is ignored, including `:`. |
 | `GOTO n` | Continues at line `n`. |
 | `GOSUB n` | Saves the next line as the return point and continues at line `n`. |
 | `RETURN` | Continues at the most recent `GOSUB` return point. |
@@ -77,7 +90,29 @@ checks the argument count. See [built-in functions](#built-in-functions).
 
 `IF` compares two expressions with `=`, `<>`, `<`, `>`, `<=`, or `>=`.
 Comparisons exist only in `IF`; they are not values. When the comparison is
-false, the rest of the line is skipped.
+false, the rest of the line is skipped, including statements after `:`. When it
+is true, the `THEN` statement runs and execution continues with the statements
+after it:
+
+```basic
+10 IF X > 9 THEN PRINT "big": X = 9
+```
+
+### Printing
+
+`PRINT` takes numbers (any expression) and string literals, separated by `,` or
+`;`. A comma prints one space; a semicolon prints nothing. `PRINT` ends with a
+newline unless the statement ends with a separator, which keeps the cursor on
+the same line for the next `PRINT` or `INPUT`:
+
+```basic
+10 PRINT "A = "; 6 * 7      : REM A = 42
+20 PRINT 1, 2; 3            : REM 1 23
+30 PRINT "no newline";
+40 PRINT "!"                : REM continues the line above
+```
+
+`PRINT` alone prints an empty line.
 
 Numbers print with up to 15 significant digits (`0.333333333333333`, `1e+16`,
 `inf`). NaN prints as `nan` or `-nan`, depending on the C library. A host can
@@ -85,8 +120,8 @@ replace the formatter; see [embedding](embedding.md#output).
 
 ### Loops
 
-`FOR` sets the variable to the start value. The body is every line after the
-`FOR` line up to `NEXT`, so `FOR` must be on its own line. `NEXT` adds the step
+`FOR` sets the variable to the start value. The body is every statement after
+`FOR` up to `NEXT`, on the same line or on later lines. `NEXT` adds the step
 (default 1). With a positive step the loop repeats while the variable is at
 most the end value. With a zero or negative step it repeats while the variable
 is at least the end value. The body always runs at least once.
@@ -111,8 +146,28 @@ below the end, and repeat forever otherwise.
 110 RETURN
 ```
 
-This prints 1, then 2. If `GOSUB` is on the last line, `RETURN` ends the
-program. `GOTO`, `GOSUB`, and `THEN` targets range from 0 to 65535.
+This prints 1, then 2. `RETURN` continues with the statement after `GOSUB`,
+on the same line if there is one: `10 GOSUB 100: PRINT 2` works. If `GOSUB` is
+the last statement of the program, `RETURN` ends it. `GOTO`, `GOSUB`, and
+`THEN` targets range from 0 to 65535.
+
+### Input
+
+`INPUT` prints a prompt, waits for a line from the host, and assigns the numbers
+on it to the listed variables, in order:
+
+```basic
+10 INPUT "Width"; W         : REM prints "Width? "
+20 INPUT "X, Y: ", X, Y     : REM a comma prints the prompt without "? "
+30 INPUT Z                  : REM prints "? "
+```
+
+The user types the numbers separated by commas. Numbers follow the same rules
+as numeric literals; NaN is rejected. With too few, too many, or invalid
+values, `INPUT` prints `?Redo from start` and asks again. At most 8 variables
+fit in one `INPUT`, and a typed line can be up to 127 characters by default.
+`INPUT` works only when the host provides a line reader; see
+[embedding](embedding.md#input-and-break).
 
 ## Commands
 
@@ -122,8 +177,10 @@ program. `GOTO`, `GOSUB`, and `THEN` targets range from 0 to 65535.
 | `RUN` | Runs the stored program from its lowest line. Variables are kept between runs; loop and subroutine state is cleared. |
 | `NEW` | Deletes the stored program. Variables are kept. |
 
-A runtime error stops `RUN` and prints `Error in line N: message`. A jump to a
-missing line prints `Error: line N not found`.
+A runtime error stops `RUN` and prints `Error in line N: message`, where N is
+the line that failed. A jump to a missing line reports `line M not found` the
+same way. A host can stop a running program, typically on Ctrl-C; it then
+prints `Break in line N` (`Break` for an immediate line).
 
 ## Built-in functions
 
@@ -147,8 +204,8 @@ the limits described in [development](development.md#approximate-math).
 
 ## Not supported
 
-Strings, `INPUT`, `REM`, `LET`, arrays (`DIM`), `ELSE`, `AND`/`OR`/`NOT`,
-`^`, `MOD`, `ON ... GOTO`, `STOP`/`CONT`, multiple statements per line, and
+String variables and string expressions, `LET`, arrays (`DIM`), `ELSE`,
+`AND`/`OR`/`NOT`, `^`, `MOD`, `ON ... GOTO`, `STOP`/`CONT`, `'` comments, and
 saving or loading programs.
 
 ## Error messages
@@ -158,7 +215,13 @@ printed as `Error in line N: message`.
 
 | Message | Cause |
 | --- | --- |
-| `expected number` | A value was expected, including after an operator or for a string literal. |
+| `expected number` | A value was expected, including after an operator or for a string literal outside `PRINT` and `INPUT`. |
+| `unterminated string` | A string literal has no closing `"`. |
+| `INPUT not supported by host` | The host did not set a line reader. |
+| `expected variable name after INPUT`, `expected ';' or ',' after INPUT prompt` | Malformed `INPUT`. |
+| `too many INPUT variables` | More than 8 variables in one `INPUT`. |
+| `input interrupted` | The host's line reader failed, for example on Ctrl-C or end of input. |
+| `line N not found` | `GOTO`, `GOSUB`, `THEN`, or `RETURN` targets a missing line. |
 | `undefined variable 'name'` | The variable was never assigned, or holds NaN. |
 | `unknown function 'name'` | No function with that exact name is registered. |
 | `function 'name' expects N arguments, got M` | Wrong argument count. |
@@ -175,4 +238,5 @@ printed as `Error in line N: message`.
 | `NEXT variable doesn't match FOR variable` | `NEXT` names a different variable than the innermost loop. |
 | `RETURN without matching GOSUB` | No active subroutine call. |
 
-A `PRINT` that fails partway has already printed the values before the error.
+A `PRINT` that fails partway has already printed the values and separators
+before the error. The error message follows on the same line.
