@@ -268,12 +268,16 @@ functions, and `+`, which joins two strings:
 | `CHR$(n)` | One byte with code `n`, from 1 to 255 |
 | `VAL(s$)` | The number at the start of `s$`, after optional spaces and a sign, read like a numeric literal; 0 if there is none, also for words such as `inf` |
 | `STR$(x)` | `x` formatted like `PRINT` does by default, without spaces |
+| `INKEY$` | The key pressed since the last check, or `""`; it does not wait. Written without parentheses. Needs a key reader from the host |
 
-String function names are case-insensitive (`left$` works). Counts and
+String function names are case-insensitive (`left$` works), and they cannot
+be assigned, read by `INPUT`, or created by `DIM`: `INKEY$ = "x"` is
+`reserved word 'INKEY$'`. Counts and
 positions are truncated toward zero to whole numbers, so `LEFT$(s$, 0.9)` is
 `""`; a count below 0 or NaN, a start below 1, `CHR$` outside 1 to 255, and `ASC("")` are the error
 `invalid argument`. A number variable may be called `LEN`, but `LEN`, `ASC`,
-`VAL`, and `INSTR` cannot be registered as custom functions.
+`VAL`, `INSTR`, and `RND` cannot be registered as custom functions or used as
+array names.
 
 ## Arrays
 
@@ -333,16 +337,31 @@ The build configuration selects which functions exist; see
 | `log(x)`, `log10(x)` | 1 | Natural and base-10 logarithm; NaN for `x <= 0` |
 | `exp(x)` | 1 | `e` to the power `x` |
 | `floor(x)`, `ceil(x)` | 1 | Round down or up |
+| `RND(x)` | 1 | Pseudo-random number from 0 to below 1; see below |
 | `min(...)`, `max(...)` | 0 to 8 | Smallest or largest argument; 0 with no arguments |
 
-`min` and `max` are always available. The others require
+`RND(x)` gives a pseudo-random number from 0 up to but not including 1 when
+`x` is positive, the previous number again when `x` is 0, and a number from a
+new sequence seeded by `x` when `x` is negative, so `RND(-7)` always starts the
+same sequence. `RND(0)` is 0 before the first number of a sequence, and
+`RND` of NaN is `invalid argument`. The host seeds the generator; without
+that, every start of the interpreter gives the same numbers. `RND` needs its
+parentheses (a plain `RND` is a variable), works in every build without libm,
+and its name is case-insensitive.
+
+```basic
+10 D = RND(1) * 6: D = D - D MOD 1 + 1: PRINT "You rolled"; D
+```
+
+`RND`, `min`, and `max` are always available. The others require
 `G2BASIC_ENABLE_MATH_FUNCTIONS`. Without libm, they use approximations with
 the limits described in [development](development.md#approximate-math).
 
 ## Not supported
 
-`LET`, automatic `DIM`,
-`ON ... GOTO`, `STOP`/`CONT`, `'` comments, and saving or loading programs.
+`LET`, automatic `DIM`, `ON ... GOTO`, `STOP`/`CONT`, and `'` comments.
+Saving and loading programs is up to the host; see
+[embedding](embedding.md#saving-programs-keys-and-random-numbers).
 
 ## Error messages
 

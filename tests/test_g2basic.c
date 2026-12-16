@@ -845,6 +845,78 @@ static void test_arrays(void) {
            "1s2\n3\n");
 }
 /*----------------------------------------------------------------------------*/
+static int keys[8];
+static int key_count = 0;
+static int key_index = 0;
+
+static int read_key(void) {
+    return key_index < key_count ? keys[key_index++] : -1;
+}
+
+static void collect_line(void* user, int number, const char* text) {
+    capture_printf("%s|%d|%s\n", (const char*)user, number, text);
+}
+
+static void test_host_hooks(void) {
+    reset();
+    feed_script("30 PRINT \"c: d\"\n10 REM first\n20 x = 1");
+    check_int("list counts lines", 3, g2basic_list(collect_line, "u"));
+    check_output("list passes lines in order",
+                 "u|10|REM first\nu|20|x = 1\nu|30|PRINT \"c: d\"\n");
+    check_int("list without a callback", 3, g2basic_list(NULL, NULL));
+    feed("NEW", NULL);
+    check_int("list of an empty program", 0, g2basic_list(collect_line, "u"));
+
+    reset();
+    g2basic_set_random_seed(42);
+    feed("a = RND(1): b = RND(1): c = RND(0)", NULL);
+    g2basic_set_random_seed(42);
+    feed_script(
+        "PRINT a = RND(1), b = RND(1), c = b, a <> b\n"
+        "x = rnd(-3): y = RND(1): z = RND(-3): PRINT x = z\n"
+        "n = 0: FOR i = 1 TO 1000: r = RND(1): n = n + (r < 0 OR r >= 1): "
+        "NEXT i: PRINT n\n"
+        "PRINT RND(0/0)\nPRINT RND()\nRND = 5: PRINT RND");
+    check_output("RND",
+                 "1 1 1 1\n1\n0\nError: division by zero\n"
+                 "Error: expected number\n5\n");
+    check_int("RND is a built-in", -1,
+              g2basic_register_function("Rnd", 1, fn_sum));
+
+    reset();
+    double first = 0.0;
+    double again = 0.0;
+    feed("q = RND(1)", &first);
+    reset();
+    feed("q = RND(1)", &again);
+    check_true(first == again && first >= 0.0 && first < 1.0,
+               "init seeds RND the same way", NULL);
+
+    reset();
+    feed("PRINT \"[\"; INKEY$; \"]\"", NULL);
+    keys[0] = 'a';
+    keys[1] = 0;
+    keys[2] = 300;
+    keys[3] = 'z';
+    key_count = 4;
+    key_index = 0;
+    g2basic_set_key_reader(read_key);
+    feed_script(
+        "k$ = INKEY$ + inkey$ + INKEY$ + INKEY$ + INKEY$\n"
+        "PRINT \"[\"; k$; \"]\"; LEN(k$)\nINKEY$ = \"x\"\nINPUT INKEY$\n"
+        "DIM INKEY$(2)\nPRINT INKEY$(1)");
+    check_output(
+        "INKEY$",
+        "[]\n[az]2\nError: reserved word 'INKEY$'\n"
+        "Error: reserved word 'INKEY$'\nError: 'INKEY$' is a function\n"
+        "Error: unknown function 'INKEY$'\n");
+    check_int("INKEY$ reads one key per use", 4, key_index);
+    g2basic_init(capture);
+    output_len = 0;
+    feed("PRINT LEN(INKEY$)", NULL);
+    check_output("init clears the key reader", "0\n");
+}
+/*----------------------------------------------------------------------------*/
 static void test_goto_gosub(void) {
     script(
         "GOTO and GOSUB errors",
@@ -1253,6 +1325,7 @@ int main(void) {
     test_strings();
     test_strings_evaluate_once();
     test_arrays();
+    test_host_hooks();
     test_goto_gosub();
     test_for_next();
     test_input();

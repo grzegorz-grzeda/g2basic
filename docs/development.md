@@ -182,7 +182,7 @@ carry Doxygen comments, grouped as follows:
 
 | Group | Contents |
 | --- | --- |
-| Embedding API (`api`) | Setup and output (`api_setup`), input and break (`api_terminal`), custom functions (`api_functions`), execution (`api_execution`) |
+| Embedding API (`api`) | Setup and output (`api_setup`), input, keys, break, and random numbers (`api_terminal`), custom functions (`api_functions`), execution (`api_execution`) |
 | Internal interfaces (`internals`) | Built-in function backends (`math_backends`) |
 
 The main page, the `internals` group, and the example program are defined in

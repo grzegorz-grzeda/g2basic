@@ -67,8 +67,8 @@ void g2basic_set_number_output(void (*print_number)(double value));
 /** @} */
 /*----------------------------------------------------------------------------*/
 /**
- * @defgroup api_terminal Input and break
- * @brief Reading INPUT values and stopping a running program.
+ * @defgroup api_terminal Input, keys, break, and random numbers
+ * @brief Console hooks: INPUT lines, INKEY$ keys, stopping a program, RND.
  * @{
  */
 /**
@@ -105,6 +105,33 @@ void g2basic_set_input(int (*read_line)(char* buffer, size_t size));
  * @param should_break Break check, or `NULL` to disable breaking.
  */
 void g2basic_set_break_check(int (*should_break)(void));
+/**
+ * @brief Set the key reader used by `INKEY$`.
+ *
+ * Each time a program evaluates `INKEY$`, the interpreter calls
+ * @p read_key once. It must not block: it returns the code of a key pressed
+ * since the last call, from 1 to 255, or -1 when there is none. `INKEY$` is
+ * then that one character, or `""`. Other values, 0 included, count as no
+ * key. Without a reader, `INKEY$` is always `""`. g2basic_init() resets it.
+ *
+ * The reader runs inside g2basic_parse() and must not call any `g2basic_`
+ * function. A host that also checks for Ctrl-C should take it out of the
+ * same input before returning keys, so that it is not read twice.
+ *
+ * @param read_key Key reader, or `NULL` to disable keys.
+ */
+void g2basic_set_key_reader(int (*read_key)(void));
+/**
+ * @brief Seed the generator behind `RND`.
+ *
+ * The generator is deterministic: the same seed gives the same sequence.
+ * g2basic_init() seeds it with 0, so call this after g2basic_init(), for
+ * example with a hardware random number or the time of the first key press.
+ * A BASIC program can also reseed it with `RND` of a negative number.
+ *
+ * @param seed Any value.
+ */
+void g2basic_set_random_seed(unsigned long seed);
 /** @} */
 /*----------------------------------------------------------------------------*/
 /**
@@ -136,8 +163,8 @@ void g2basic_set_break_check(int (*should_break)(void));
  * @retval -1 @p name or @p func_ptr is `NULL`, the name is not a valid
  *            identifier, is already registered (built-in functions
  *            included), is a reserved word (`AND`, `OR`, `NOT`, `MOD`,
- *            `ELSE`), is the name of a built-in string function (`LEN`,
- *            `ASC`, `VAL`, `INSTR`) in any letter case, or names an array
+ *            `ELSE`), is the name of a built-in function (`LEN`, `ASC`,
+ *            `VAL`, `INSTR`, `RND`) in any letter case, or names an array
  *            created by `DIM`; @p arg_count is
  *            outside -1 to 8; or memory allocation failed. An existing
  *            function is never replaced.
@@ -225,6 +252,30 @@ int g2basic_register_function(const char* name,
  * @endcode
  */
 int g2basic_parse(const char* input, double* result, const char** error);
+/**
+ * @brief Pass every stored program line to a callback, in line order.
+ *
+ * Use it to save a program: write each line as `number text`, and load it
+ * later by passing `NEW` and then each saved line to g2basic_parse(). The
+ * text is what was typed after the line number, so it reads back unchanged.
+ *
+ * @code
+ * static void save_line(void* user, int number, const char* text) {
+ *     fprintf((FILE*)user, "%d %s\n", number, text);
+ * }
+ *
+ * g2basic_list(save_line, file);
+ * @endcode
+ *
+ * @param line_func Called once per line with @p user, the line number, and
+ *                  its text, valid only during the call. It must not call
+ *                  any `g2basic_` function. `NULL` only counts the lines.
+ * @param user      Passed unchanged to @p line_func; may be `NULL`.
+ *
+ * @return The number of lines.
+ */
+int g2basic_list(void (*line_func)(void* user, int number, const char* text),
+                 void* user);
 /** @} */
 /*----------------------------------------------------------------------------*/
 /** @} */

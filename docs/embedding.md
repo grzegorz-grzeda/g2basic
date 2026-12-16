@@ -155,6 +155,39 @@ g2basic_set_break_check(should_break);
   handles Backspace, which a VT100-style terminal sends as DEL (0x7F) or
   BS (0x08), by erasing with `\b \b`.
 
+## Saving programs, keys, and random numbers
+
+The interpreter has no files, clock, or keyboard of its own. These hooks let a
+host add them:
+
+```c
+static void save_line(void* user, int number, const char* text) {
+    fprintf((FILE*)user, "%d %s\n", number, text);
+}
+
+static int read_key(void) {
+    return console_key_available() ? console_read_key() : -1;
+}
+
+g2basic_list(save_line, file);              // SAVE: every line, in order
+g2basic_set_key_reader(read_key);           // INKEY$
+g2basic_set_random_seed(hardware_random()); // RND
+```
+
+- **Saving and loading.** g2basic_list() passes each stored line to the
+  callback as its number and text. To load, pass `NEW` and then each saved
+  line to g2basic_parse(). The interactive example implements
+  `SAVE "file"` and `LOAD "file"` this way; on a microcontroller the same
+  works with a file system such as LittleFS.
+- **Keys.** `INKEY$` calls the key reader once per use. It must return at
+  once: a key code from 1 to 255, or -1 when no key is waiting. If the same
+  console input also delivers Ctrl-C for the break check, take Ctrl-C out
+  before returning keys.
+- **Random numbers.** `RND` uses a small deterministic generator. Seed it
+  after g2basic_init() from something that differs between runs, such as a
+  hardware random number generator, an uninitialized timer, or the time until
+  the first key press.
+
 ## Custom functions
 
 ```c

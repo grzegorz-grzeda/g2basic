@@ -5,6 +5,24 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.8.0] - 2026-12-16
+
+### Added
+- `g2basic_list()` passes every program line to a host callback, for saving
+  programs. The interactive example uses it for `SAVE "file"` and
+  `LOAD "file"`.
+- `RND(x)`, a deterministic pseudo-random generator without libm, seeded by
+  the host with `g2basic_set_random_seed()` or by `RND` of a negative number.
+- `INKEY$`, the key pressed since the last check, through a non-blocking key
+  reader set with `g2basic_set_key_reader()`.
+
+### Changed
+- **Breaking:** `RND` is built-in, so `g2basic_register_function()` and `DIM`
+  reject it in any letter case.
+- **Breaking:** String function names, such as `INKEY$` and `LEFT$`, can no
+  longer be assigned or read by `INPUT` (`reserved word 'INKEY$'`), and
+  reading `INKEY$` calls the key reader instead of reading a variable.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added

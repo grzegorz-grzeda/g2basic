@@ -17,7 +17,7 @@ def run(*lines):
     result = subprocess.run([INTERPRETER], input="\n".join(lines) + "\n",
                             capture_output=True, text=True, timeout=10, check=True)
     # Drop the banner and the "> " prompts so only BASIC output remains.
-    body = result.stdout.split("\n", 2)[2]
+    body = result.stdout.split("\n\n", 1)[1]  # The banner ends with a blank line
     return body.replace("> ", "")
 
 

@@ -37,6 +37,7 @@
 /*----------------------------------------------------------------------------*/
 #include "g2basic.h"
 #include <ctype.h>
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -303,6 +304,9 @@ static int (*input_function)(char* buffer, size_t size) =
     NULL; /**< User-provided line reader for INPUT */
 static int (*break_function)(void) =
     NULL; /**< User-provided check that stops a running program */
+static int (*key_function)(void) = NULL;    /**< Key reader for INKEY$ */
+static unsigned long long random_state = 0; /**< RND generator state */
+static double random_last = 0.0;            /**< Last value from RND */
 
 static char* statement_buffer = NULL; /**< Copy of the statement being run */
 static size_t statement_capacity = 0; /**< Allocated size of that buffer */
@@ -885,8 +889,8 @@ int g2basic_register_function(const char* name,
     }
     // Built-in string functions take precedence in calls, so a function
     // with one of their names could never be called.
-    static const char* const string_number_functions[] = {"LEN", "ASC", "VAL",
-                                                          "INSTR", NULL};
+    static const char* const string_number_functions[] = {"LEN",   "ASC", "VAL",
+                                                          "INSTR", "RND", NULL};
     for (const char* const* builtin = string_number_functions; *builtin != NULL;
          builtin++) {
         if (name_is(name, *builtin)) {
@@ -1775,6 +1779,13 @@ static double parse_input_statement(Parser* p) {
         arrays[count] = NULL;
         offsets[count] = 0;
         count++;
+        if (is_string[count - 1] && is_builtin_name(names[count - 1])) {
+            static char msg[64];
+            snprintf(msg, sizeof(msg), "reserved word '%.40s'",
+                     names[count - 1]);
+            p->err = msg;
+            break;
+        }
         if (*skip_ws(p->s) == '(') {  // An array element
             p->s = skip_ws(p->s);
             if (!parse_element(p, names[count - 1], &arrays[count - 1],
@@ -2579,6 +2590,11 @@ static bool parse_string_term(Parser* p, Str* out) {
     bool ok = false;
     if (!is_string) {
         p->err = "type mismatch";
+    } else if (name_is(name, "INKEY$") && *skip_ws(p->s) != '(') {
+        // The key pressed since the last check, or "" without one
+        int key = key_function != NULL ? key_function() : -1;
+        char c = (char)(unsigned char)key;
+        ok = str_make(p, out, &c, key >= 1 && key <= 255 ? 1 : 0);
     } else if (*skip_ws(p->s) == '(') {
         p->s = skip_ws(p->s);
         ok = !is_builtin_name(name) && find_array(name) != NULL
@@ -2689,11 +2705,70 @@ static double parse_string_comparison(Parser* p) {
     return result;
 }
 /*----------------------------------------------------------------------------*/
-/* Call a number function that takes strings: LEN, ASC, VAL, INSTR. name has
+/* Seed the RND generator, an xorshift64* generator that needs no libm. */
+static void seed_random(unsigned long long seed) {
+    // Mix the seed with splitmix64, so that seeds differing in a few bits,
+    // such as consecutive timer values, start unrelated sequences
+    unsigned long long z = seed + 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    random_state = z ^ (z >> 31);
+    if (random_state == 0) {
+        random_state = 0x9E3779B97F4A7C15ULL;
+    }
+    random_last = 0.0;
+}
+/*----------------------------------------------------------------------------*/
+/* Next value from the generator, from 0 up to but not including 1. */
+static double next_random(void) {
+    random_state ^= random_state >> 12;
+    random_state ^= random_state << 25;
+    random_state ^= random_state >> 27;
+    unsigned long long bits = random_state * 2685821657736338717ULL;
+    // Keep as many bits as double holds exactly, so the result stays below 1
+    // also where double is only 32 bits wide
+    const int kept = DBL_MANT_DIG < 64 ? DBL_MANT_DIG : 63;
+    random_last = (double)(bits >> (64 - kept)) / (double)(1ULL << kept);
+    return random_last;
+}
+/*----------------------------------------------------------------------------*/
+/* RND(x): the next random number for x > 0, the last one again for x = 0,
+ * and after reseeding from x for x < 0, as in Microsoft BASIC. */
+static double call_rnd(Parser* p) {
+    expect(p, '(');
+    if (p->err || !enter_nesting(p)) {
+        return NAN;
+    }
+    double x = parse_expr(p);
+    if (p->err) {
+        return NAN;
+    }
+    leave_nesting(p);
+    expect(p, ')');
+    if (p->err || isnan(x)) {
+        p->err = p->err ? p->err : "invalid argument";
+        return NAN;
+    }
+    if (x == 0.0) {
+        return random_last;
+    }
+    if (x < 0.0) {
+        unsigned long long seed = 0;
+        memcpy(&seed, &x, sizeof(seed) < sizeof(x) ? sizeof(seed) : sizeof(x));
+        seed_random(seed);
+    }
+    return next_random();
+}
+/*----------------------------------------------------------------------------*/
+/* Call a built-in number function: LEN, ASC, VAL, INSTR, or RND. name has
  * no '$' and p->s is at '('. Returns false when name is not one of them. */
 static bool call_string_number_function(Parser* p,
                                         const char* name,
                                         double* result) {
+    if (name_is(name, "RND")) {
+        *result = call_rnd(p);
+        return true;
+    }
     enum { LEN, ASC, VAL, INSTR } which;
     if (name_is(name, "LEN")) {
         which = LEN;
@@ -2757,9 +2832,9 @@ static bool call_string_number_function(Parser* p,
 /* Is name (with '$' for strings) a built-in function? Such names cannot
  * name arrays or custom functions, as the built-in would always be called. */
 static bool is_builtin_name(const char* name) {
-    static const char* const builtins[] = {"LEN",   "ASC",    "VAL",  "INSTR",
-                                           "LEFT$", "RIGHT$", "MID$", "CHR$",
-                                           "STR$",  NULL};
+    static const char* const builtins[] = {"LEN",  "ASC",   "VAL",    "INSTR",
+                                           "RND",  "LEFT$", "RIGHT$", "MID$",
+                                           "CHR$", "STR$",  "INKEY$", NULL};
     for (const char* const* b = builtins; *b != NULL; b++) {
         if (name_is(name, *b)) {
             return true;
@@ -3055,6 +3130,13 @@ static double parse_statement(Parser* p) {
         }
         p->s = skip_ws(p->s);
 
+        if (*p->s == '=' && is_string && is_builtin_name(var_name)) {
+            static char msg[64];
+            snprintf(msg, sizeof(msg), "reserved word '%.40s'", var_name);
+            free(var_name);
+            p->err = msg;
+            return NAN;
+        }
         if (*p->s == '=' && is_string) {
             p->s++;
             return assign_string(p, var_name);
@@ -3103,11 +3185,33 @@ void g2basic_set_break_check(int (*should_break)(void)) {
     break_function = should_break;
 }
 /*----------------------------------------------------------------------------*/
+void g2basic_set_key_reader(int (*read_key)(void)) {
+    key_function = read_key;
+}
+/*----------------------------------------------------------------------------*/
+void g2basic_set_random_seed(unsigned long seed) {
+    seed_random(seed);
+}
+/*----------------------------------------------------------------------------*/
+int g2basic_list(void (*line_func)(void* user, int number, const char* text),
+                 void* user) {
+    int count = 0;
+    for (ProgramLine* line = program_head; line != NULL; line = line->next) {
+        if (line_func != NULL) {
+            line_func(user, line->line_number, line->text);
+        }
+        count++;
+    }
+    return count;
+}
+/*----------------------------------------------------------------------------*/
 void g2basic_init(void (*print_func)(const char* str)) {
     print_function = print_func;
     number_output = NULL;
     input_function = NULL;
     break_function = NULL;
+    key_function = NULL;
+    seed_random(0);
 
     clear_all_variables();
     clear_all_functions();

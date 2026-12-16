@@ -104,6 +104,177 @@ static void basic_print(const char* str) {
 
 /*----------------------------------------------------------------------------*/
 
+/** @brief Longest program line LOAD accepts, without the newline */
+#define MAX_FILE_LINE 1023
+
+/*----------------------------------------------------------------------------*/
+
+/**
+ * @brief Write one program line to a file; callback for g2basic_list()
+ */
+static void save_line(void* user, int number, const char* text) {
+    fprintf((FILE*)user, "%d %s\n", number, text);
+}
+
+/*----------------------------------------------------------------------------*/
+
+/**
+ * @brief Recognize `WORD "name"` with nothing after the closing quote
+ *
+ * The word is matched in any letter case. On success, the file name is
+ * copied into name, which holds size bytes.
+ *
+ * @return 1 if line has this form, 0 otherwise
+ */
+static int file_word(const char* line,
+                     const char* word,
+                     char* name,
+                     size_t size) {
+    while (isspace((unsigned char)*line)) {
+        line++;
+    }
+    for (; *word != '\0'; word++, line++) {
+        if (toupper((unsigned char)*line) != *word) {
+            return 0;
+        }
+    }
+    while (isspace((unsigned char)*line)) {
+        line++;
+    }
+    const char* end = *line == '"' ? strchr(line + 1, '"') : NULL;
+    if (end == NULL || (size_t)(end - line - 1) >= size || end == line + 1) {
+        return 0;
+    }
+    for (const char* rest = end + 1; *rest != '\0'; rest++) {
+        if (!isspace((unsigned char)*rest)) {
+            return 0;
+        }
+    }
+    memcpy(name, line + 1, (size_t)(end - line - 1));
+    name[end - line - 1] = '\0';
+    return 1;
+}
+
+/*----------------------------------------------------------------------------*/
+
+/**
+ * @brief SAVE "file": write every program line, reporting write errors
+ */
+static void save_program(const char* name) {
+    FILE* file = fopen(name, "w");
+    if (file == NULL) {
+        printf("Error: cannot open %s\n", name);
+        return;
+    }
+    int count = g2basic_list(save_line, file);
+    int failed = ferror(file);
+    if (fclose(file) != 0 || failed) {
+        printf("Error: cannot write %s\n", name);
+        return;
+    }
+    printf("Saved %d lines\n", count);
+}
+
+/*----------------------------------------------------------------------------*/
+
+/**
+ * @brief LOAD "file": replace the program with the numbered lines of a file
+ *
+ * The whole file is read and checked first, so a missing, unreadable, or
+ * malformed file leaves the current program as it was. Every non-empty line
+ * must start with a line number; nothing in the file is run.
+ */
+static void load_program(const char* name) {
+    FILE* file = fopen(name, "r");
+    if (file == NULL) {
+        printf("Error: cannot open %s\n", name);
+        return;
+    }
+    char** lines = NULL;
+    size_t count = 0;
+    size_t number = 0;
+    const char* problem = NULL;
+    char text[MAX_FILE_LINE + 2];
+    while (problem == NULL && fgets(text, sizeof(text), file) != NULL) {
+        number++;
+        size_t len = strcspn(text, "\r\n");
+        if (text[len] == '\0' && !feof(file)) {
+            problem = "line too long";
+            break;
+        }
+        text[len] = '\0';
+        const char* start = text;
+        while (isspace((unsigned char)*start)) {
+            start++;
+        }
+        if (*start == '\0') {
+            continue;
+        }
+        if (!isdigit((unsigned char)*start)) {
+            problem = "line without a line number";
+            break;
+        }
+        char** grown = realloc(lines, (count + 1) * sizeof(char*));
+        char* copy = malloc(strlen(start) + 1);
+        if (grown == NULL || copy == NULL) {
+            free(copy);
+            lines = grown != NULL ? grown : lines;
+            problem = "out of memory";
+            break;
+        }
+        lines = grown;
+        lines[count++] = strcpy(copy, start);
+    }
+    if (problem == NULL && ferror(file)) {
+        problem = "cannot read the file";
+    }
+    fclose(file);
+
+    if (problem != NULL) {
+        printf("Error: %s at line %zu of %s; program unchanged\n", problem,
+               number, name);
+    } else {
+        double value;
+        g2basic_parse("NEW", &value, NULL);
+        for (size_t i = 0; i < count; i++) {
+            const char* error = NULL;
+            if (g2basic_parse(lines[i], &value, &error) == -1) {
+                printf("Error: %s in \"%s\"\n", error, lines[i]);
+            }
+        }
+        printf("Loaded %d lines\n", g2basic_list(NULL, NULL));
+    }
+    for (size_t i = 0; i < count; i++) {
+        free(lines[i]);
+    }
+    free(lines);
+}
+
+/*----------------------------------------------------------------------------*/
+
+/**
+ * @brief Handle the host commands SAVE "file" and LOAD "file"
+ *
+ * The interpreter has no files; a host adds them on top of g2basic_list()
+ * and g2basic_parse().
+ *
+ * @return 1 if the line was one of these commands, 0 otherwise
+ */
+static int file_command(const char* line) {
+    char name[MAX_LINE_LENGTH];
+    if (file_word(line, "SAVE", name, sizeof(name))) {
+        save_program(name);
+        return 1;
+    }
+    if (file_word(line, "LOAD", name, sizeof(name))) {
+        load_program(name);
+        return 1;
+    }
+    return 0;
+}
+
+/*----------------------------------------------------------------------------*/
+
 /**
  * @brief Main program entry point
  *
@@ -139,8 +310,9 @@ int main(int argc, char* argv[]) {
     signal(SIGINT, on_interrupt);
 
     printf(
-        "G2BASIC Interpreter with line numbers. Ctrl-C stops a program; "
-        "Ctrl-C at the prompt or Ctrl-D exits.\n\n");
+        "G2BASIC Interpreter with line numbers. SAVE \"file\" and LOAD "
+        "\"file\" store programs.\nCtrl-C stops a program; Ctrl-C at the "
+        "prompt or Ctrl-D exits.\n\n");
 
     while (1) {
         printf("> ");
@@ -149,6 +321,10 @@ int main(int argc, char* argv[]) {
         line[strcspn(line, "\r\n")] = 0;
 
         if (strlen(line) == 0) {
+            continue;
+        }
+
+        if (file_command(line)) {
             continue;
         }
 

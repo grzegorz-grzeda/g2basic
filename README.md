@@ -18,8 +18,9 @@ string literals can be printed.
   without libm
 - Heap-allocated state with no fixed limit on program size, and a configurable
   nesting limit that bounds stack use
-- Output, `INPUT` lines, and Ctrl-C break through host callbacks, ready for a
-  serial terminal or telnet console
+- Strings (`A$`, `LEFT$`, `MID$`, ...), arrays (`DIM`), `RND`, and `INKEY$`
+- Output, `INPUT` lines, keys, and Ctrl-C break through host callbacks, ready
+  for a serial terminal or telnet console; `g2basic_list()` for saving programs
 
 ## Quick start
 
