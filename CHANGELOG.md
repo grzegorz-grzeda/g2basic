@@ -5,6 +5,23 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.5.0] - 2026-12-16
+
+### Added
+- `^` (power, right-associative), `MOD`, and the logical operators `AND`, `OR`,
+  and `NOT`. Integer powers need no math functions.
+- Comparisons are expressions with the value 1 or 0, usable anywhere:
+  `PRINT 2 > 1`, `x = a = b`.
+- `IF expr THEN a ELSE b`, where each branch is a line number or a statement.
+
+### Changed
+- **Breaking:** `AND`, `OR`, `NOT`, `MOD`, and `ELSE` are reserved and can no
+  longer be variable or function names (`reserved word 'AND'`).
+- **Breaking:** `PRINT` items may contain comparisons, so `PRINT 1 = 1` prints
+  1 instead of failing.
+- The condition of `IF` can be any expression; `IF X THEN` no longer fails with
+  `expected comparison operator`.
+
 ## [0.4.2] - 2026-12-16
 
 ### Added

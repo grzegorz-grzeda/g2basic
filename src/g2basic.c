@@ -98,6 +98,8 @@
 #define G2BASIC_KEYWORD_END "END"
 /** @brief INPUT statement keyword for reading numbers from the host */
 #define G2BASIC_KEYWORD_INPUT "INPUT"
+/** @brief ELSE keyword for the alternative branch of IF */
+#define G2BASIC_KEYWORD_ELSE "ELSE"
 /** @brief REM statement keyword for comments */
 #define G2BASIC_KEYWORD_REM "REM"
 
@@ -235,6 +237,11 @@ static ProgramLine* program_head =
 static int goto_target = NO_JUMP; /**< Target line of a pending jump */
 static int goto_stmt = 0;         /**< Statement index within the target line */
 static bool skip_rest_of_line = false; /**< Set by a false IF condition */
+/** True while the THEN branch of an IF with ELSE runs. GOSUB and FOR there
+ * resume at the next line, because the rest of this line belongs to ELSE. */
+static bool in_then_before_else = false;
+/** Statement index that is past the end of any line: resume at the next one */
+#define NEXT_LINE_STATEMENT (1 << 29)
 static ForLoop* for_stack_head =
     NULL; /**< Head of FOR loops stack (linked list) */
 static int current_line_index = -1; /**< Current executing line number */
@@ -275,7 +282,8 @@ static size_t statement_capacity = 0; /**< Allocated size of that buffer */
  */
 typedef struct {
     const char*
-        start; /**< Beginning of the input string (for position reporting) */
+        start;    /**< Beginning of the input string (for position reporting) */
+    char* buffer; /**< Mutable copy of the statement that start points to */
     const char* s;   /**< Current parsing cursor position */
     const char* err; /**< Error message string (NULL if no error) */
     unsigned depth;  /**< Current nesting level, at most G2BASIC_MAX_NESTING */
@@ -314,20 +322,24 @@ typedef struct Keyword {
    goto_stmt := 'GOTO' NUMBER
    gosub_stmt := 'GOSUB' NUMBER
    return_stmt := 'RETURN'
-   if_stmt := 'IF' comparison 'THEN' (NUMBER | statement)
+   if_stmt := 'IF' expr 'THEN' branch ['ELSE' branch]
+   branch := NUMBER | statement
    for_stmt := 'FOR' VARIABLE '=' expr 'TO' expr ['STEP' expr]
    next_stmt := 'NEXT' VARIABLE
-   comparison := expr ('>'|'<'|'>='|'<='|'='|'<>') expr
-   expr_list := expr (',' expr)*
-   expr  := term (('+'|'-') term)*
-   term  := factor (('*'|'/') factor)*
-   factor := NUMBER | VARIABLE | FUNCTION_CALL | '(' expr ')' | ('+'|'-') factor
-   (unary)
+   expr := and ('OR' and)*
+   and := not ('AND' not)*
+   not := 'NOT' not | relation
+   relation := sum (('='|'<>'|'<'|'>'|'<='|'>=') sum)*
+   sum := term (('+'|'-') term)*
+   term := unary (('*'|'/'|'MOD') unary)*
+   unary := ('+'|'-') unary | power
+   power := primary ['^' unary]
+   primary := NUMBER | VARIABLE | function_call | '(' expr ')'
    function_call := IDENTIFIER '(' arg_list ')'
    arg_list := expr (',' expr)*
 */
 /*----------------------------------------------------------------------------*/
-static int g2basic_eval(const char* expr, double* result, const char** error);
+static int g2basic_eval(char* expr, double* result, const char** error);
 /*----------------------------------------------------------------------------*/
 static double parse_expr(Parser* p);
 /*----------------------------------------------------------------------------*/
@@ -420,9 +432,35 @@ static int is_alnum_or_underscore(char c) {
     return isalnum((unsigned char)c) || c == '_';
 }
 /*----------------------------------------------------------------------------*/
+/* Match an operator word such as AND, in any letter case, that is not the
+ * start of a longer identifier. */
+static bool match_word(const char* s, const char* word) {
+    size_t len = strlen(word);
+    for (size_t i = 0; i < len; i++) {
+        if (toupper((unsigned char)s[i]) != word[i]) {
+            return false;
+        }
+    }
+    return !is_alnum_or_underscore(s[len]);
+}
+/*----------------------------------------------------------------------------*/
+/* Words that cannot be variable or function names. */
+static const char* const reserved_words[] = {"AND", "OR",   "NOT",
+                                             "MOD", "ELSE", NULL};
+/*----------------------------------------------------------------------------*/
+/* Copy the identifier at p->s. Returns NULL with p->err set for a reserved
+ * word, or NULL with p->err unset when memory runs out. */
 static char* parse_identifier(Parser* p) {
     if (!is_alpha_or_underscore(*p->s)) {
         return NULL;
+    }
+    for (const char* const* word = reserved_words; *word != NULL; word++) {
+        if (match_word(p->s, *word)) {
+            static char msg[32];
+            snprintf(msg, sizeof(msg), "reserved word '%s'", *word);
+            p->err = msg;
+            return NULL;
+        }
     }
 
     const char* start = p->s;
@@ -677,6 +715,11 @@ int g2basic_register_function(const char* name,
             return -1;
         }
     }
+    for (const char* const* word = reserved_words; *word != NULL; word++) {
+        if (match_word(name, *word)) {
+            return -1;
+        }
+    }
     if (find_function(name) != NULL) {
         return -1;
     }
@@ -781,7 +824,7 @@ static const char* find_statement(const char* text,
 }
 /*----------------------------------------------------------------------------*/
 /* Copy one statement into the reusable statement buffer. */
-static const char* copy_statement(const char* start, size_t len) {
+static char* copy_statement(const char* start, size_t len) {
     if (len + 1 > statement_capacity) {
         size_t capacity = len + 1 < 64 ? 64 : len + 1;
         char* buffer = (char*)realloc(statement_buffer, capacity);
@@ -833,7 +876,7 @@ static int execute_from(ProgramLine* line,
         current_stmt_index = stmt;
 
         if (end > start) {
-            const char* text = copy_statement(start, (size_t)(end - start));
+            char* text = copy_statement(start, (size_t)(end - start));
             const char* message = NULL;
             double value = 0.0;
             if (text == NULL) {
@@ -1033,53 +1076,71 @@ static double parse_goto_statement(Parser* p) {
     return 0.0;  // GOTO statements don't return meaningful values
 }
 /*----------------------------------------------------------------------------*/
-static double parse_comparison(Parser* p) {
-    double left = parse_expr(p);
-    if (p->err)
-        return NAN;
-
-    p->s = skip_ws(p->s);
-
-    // Parse comparison operator
-    char op1 = *p->s;
-    char op2 = '\0';
-
-    if (op1 == '>' || op1 == '<' || op1 == '=') {
-        p->s++;
-        // Check for two-character operators
-        if (*p->s == '=' || (*p->s == '>' && op1 == '<')) {
-            op2 = *p->s++;
+/* Find the ELSE that belongs to an IF, scanning the text after its THEN. A
+ * nested IF claims the next ELSE, so ELSE pairs with the nearest IF. Strings
+ * and longer identifiers such as ELSEWHERE are skipped. */
+static const char* find_else(const char* s) {
+    int depth = 0;
+    while (*s != '\0') {
+        if (*s == '"') {
+            const char* end = strchr(s + 1, '"');
+            if (end == NULL) {
+                return NULL;
+            }
+            s = end + 1;
+        } else if (isdigit((unsigned char)*s) || *s == '.') {
+            // A number such as 1E5 or 0x1F, which may end right before a
+            // word: X = 1ELSE
+            char* end = NULL;
+            (void)strtod(s, &end);
+            s = end > s ? end : s + 1;
+        } else if (is_alnum_or_underscore(*s)) {
+            if (match_word(s, "REM")) {
+                return NULL;  // The rest is a comment, ELSE included
+            }
+            if (match_word(s, "IF")) {
+                depth++;
+            } else if (match_word(s, "ELSE")) {
+                if (depth == 0) {
+                    return s;
+                }
+                depth--;
+            }
+            while (is_alnum_or_underscore(*s)) {
+                s++;
+            }
+        } else {
+            s++;
         }
-    } else {
-        p->err = "expected comparison operator";
+    }
+    return NULL;
+}
+/*----------------------------------------------------------------------------*/
+/* Run a THEN or ELSE branch: a line number to jump to, or one statement. */
+static double run_branch(Parser* p) {
+    p->s = skip_ws(p->s);
+    if (isdigit((unsigned char)*p->s)) {
+        char* endptr;
+        long target_line = strtol(p->s, &endptr, 10);
+        if (target_line < 0 || target_line > 65535) {
+            p->err = "invalid IF-THEN line number";
+            return NAN;
+        }
+        p->s = endptr;
+        goto_target = (int)target_line;
+        goto_stmt = 0;
+        return 0.0;
+    }
+    if (!enter_nesting(p)) {
         return NAN;
     }
-
-    double right = parse_expr(p);
-    if (p->err)
-        return NAN;
-
-    // Evaluate comparison
-    if (op1 == '>' && op2 == '\0') {
-        return (left > right) ? 1.0 : 0.0;
-    } else if (op1 == '<' && op2 == '\0') {
-        return (left < right) ? 1.0 : 0.0;
-    } else if (op1 == '>' && op2 == '=') {
-        return (left >= right) ? 1.0 : 0.0;
-    } else if (op1 == '<' && op2 == '=') {
-        return (left <= right) ? 1.0 : 0.0;
-    } else if (op1 == '=' && op2 == '\0') {
-        return (left == right) ? 1.0 : 0.0;
-    } else if (op1 == '<' && op2 == '>') {
-        return (left != right) ? 1.0 : 0.0;
-    } else {
-        p->err = "unknown comparison operator";
-        return NAN;
-    }
+    double value = parse_statement(p);
+    leave_nesting(p);
+    return value;
 }
 /*----------------------------------------------------------------------------*/
 static double parse_if_statement(Parser* p) {
-    double condition = parse_comparison(p);
+    double condition = parse_expr(p);
     if (p->err)
         return NAN;
 
@@ -1091,41 +1152,43 @@ static double parse_if_statement(Parser* p) {
         return NAN;
     }
     p->s = skip_word(p->s, G2BASIC_KEYWORD_THEN);
-    p->s = skip_ws(p->s);
 
-    // Check if condition is true (non-zero)
-    if (condition != 0.0) {
-        // Condition is true, execute the THEN part
+    const char* else_word = find_else(p->s);
 
-        // Check if THEN is followed by a line number
-        if (isdigit((unsigned char)*p->s)) {
-            // Parse line number and set GOTO target
-            char* endptr;
-            long target_line = strtol(p->s, &endptr, 10);
-
-            if (target_line < 0 || target_line > 65535) {
-                p->err = "invalid IF-THEN line number";
-                return NAN;
-            }
-
-            p->s = endptr;
-            goto_target = (int)target_line;
-            goto_stmt = 0;
+    if (condition == 0.0) {
+        if (else_word == NULL) {
+            // No ELSE: skip the THEN part and the rest of the line
+            p->s += strlen(p->s);
+            skip_rest_of_line = true;
             return 0.0;
-        } else {
-            if (!enter_nesting(p)) {
-                return NAN;
-            }
-            double value = parse_statement(p);
-            leave_nesting(p);
-            return value;
         }
-    } else {
-        // Condition is false: skip the THEN part and the rest of the line
-        p->s += strlen(p->s);
-        skip_rest_of_line = true;
-        return 0.0;
+        p->s = else_word + strlen(G2BASIC_KEYWORD_ELSE);
+        return run_branch(p);  // Then continue with the rest of the line
     }
+
+    if (else_word == NULL) {
+        return run_branch(p);
+    }
+
+    // Run the THEN part alone by ending the statement at ELSE for a moment.
+    // p->buffer is the parser's private, mutable copy of the statement.
+    char* cut = p->buffer + (else_word - p->buffer);
+    char saved = *cut;
+    *cut = '\0';
+    bool outer_then = in_then_before_else;
+    in_then_before_else = true;
+    double value = run_branch(p);
+    in_then_before_else = outer_then;
+    if (p->err == NULL && *skip_ws(p->s) != '\0') {
+        p->err = "Unexpected characters at end";
+    }
+    *cut = saved;
+    if (p->err) {
+        return NAN;
+    }
+    p->s = cut + strlen(cut);  // The ELSE part does not run
+    skip_rest_of_line = true;  // and neither does the rest of the line
+    return value;
 }
 /*----------------------------------------------------------------------------*/
 static double parse_for_statement(Parser* p) {
@@ -1136,7 +1199,7 @@ static double parse_for_statement(Parser* p) {
 
     char* var_name = parse_identifier(p);
     if (var_name == NULL) {
-        p->err = "out of memory";
+        p->err = p->err ? p->err : "out of memory";
         return NAN;
     }
 
@@ -1211,7 +1274,8 @@ static double parse_for_statement(Parser* p) {
     loop->step_value = step_val;
     loop->for_line_number =
         current_line_index;  // Use current executing line number
-    loop->for_stmt_index = current_stmt_index;
+    loop->for_stmt_index =
+        in_then_before_else ? NEXT_LINE_STATEMENT : current_stmt_index;
 
     // Set the loop variable to start value
     if (!set_variable(var_name, start_val)) {
@@ -1240,7 +1304,7 @@ static double parse_next_statement(Parser* p) {
 
     char* var_name = parse_identifier(p);
     if (var_name == NULL) {
-        p->err = "out of memory";
+        p->err = p->err ? p->err : "out of memory";
         return NAN;
     }
 
@@ -1324,7 +1388,8 @@ static double parse_gosub_statement(Parser* p) {
 
     // Return to the statement after GOSUB, in this line or the next one
     entry->return_line_number = current_line_index;
-    entry->return_stmt_index = current_stmt_index + 1;
+    entry->return_stmt_index =
+        in_then_before_else ? NEXT_LINE_STATEMENT : current_stmt_index + 1;
 
     entry->next = gosub_stack_head;
     gosub_stack_head = entry;
@@ -1424,7 +1489,7 @@ static double parse_input_statement(Parser* p) {
         }
         names[count] = parse_identifier(p);
         if (names[count] == NULL) {
-            p->err = "out of memory";
+            p->err = p->err ? p->err : "out of memory";
             break;
         }
         count++;
@@ -1527,7 +1592,7 @@ static double parse_variable(Parser* p) {
 
     char* var_name = parse_identifier(p);
     if (var_name == NULL) {
-        p->err = "out of memory";
+        p->err = p->err ? p->err : "out of memory";
         return NAN;
     }
 
@@ -1604,18 +1669,37 @@ static double parse_function_call(Parser* p, const char* func_name) {
     return func->func_ptr(args, arg_count);
 }
 /*----------------------------------------------------------------------------*/
-static double parse_factor(Parser* p) {
+static double parse_unary(Parser* p);
+static double parse_binary(Parser* p, int min_prec);
+/*----------------------------------------------------------------------------*/
+/* Binding strength of the operators handled by parse_binary(); higher binds
+ * tighter. NOT sits between AND and the comparisons. */
+enum {
+    PREC_OR = 1,
+    PREC_AND,
+    PREC_NOT,
+    PREC_RELATION,
+    PREC_SUM,
+    PREC_TERM,
+};
+/*----------------------------------------------------------------------------*/
+/* primary := 'NOT' binary | '(' expr ')' | function_call | variable | number
+ * NOT applies to everything up to the next AND or OR, wherever it appears:
+ * 2 * NOT 0 + 1 is 2 * NOT (0 + 1). */
+static double parse_primary(Parser* p) {
     p->s = skip_ws(p->s);
-    // unary +/-
-    if (*p->s == '+' || *p->s == '-') {
-        int neg = (*p->s == '-');
-        p->s++;
+
+    if (match_word(p->s, "NOT")) {
+        p->s += 3;
         if (!enter_nesting(p)) {
             return NAN;
         }
-        double v = parse_factor(p);
+        double v = parse_binary(p, PREC_NOT);
+        if (p->err) {
+            return NAN;
+        }
         leave_nesting(p);
-        return neg ? -v : v;
+        return v == 0.0 ? 1.0 : 0.0;
     }
 
     if (accept(p, '(')) {
@@ -1634,7 +1718,7 @@ static double parse_factor(Parser* p) {
         const char* start = p->s;
         char* identifier = parse_identifier(p);
         if (identifier == NULL) {
-            p->err = "out of memory";
+            p->err = p->err ? p->err : "out of memory";
             return NAN;
         }
         p->s = skip_ws(p->s);
@@ -1653,46 +1737,240 @@ static double parse_factor(Parser* p) {
     return parse_number(p);
 }
 /*----------------------------------------------------------------------------*/
-static double parse_term(Parser* p) {
-    double v = parse_factor(p);
+/* Integer power by repeated squaring; exact where the result is representable.
+ * n is at most 2^62, so huge exponents saturate correctly (they are even). */
+static double integer_power(double base, unsigned long long n) {
+    double result = 1.0;
+    while (n != 0) {
+        if (n & 1ULL) {
+            result *= base;
+        }
+        base *= base;
+        n >>= 1;
+    }
+    return result;
+}
+/*----------------------------------------------------------------------------*/
+/* Raise base to exponent. Integer exponents need no libm; other exponents
+ * call the registered pow() function. */
+static double power(Parser* p, double base, double exponent) {
+    if (base == 0.0 && exponent < 0.0) {
+        p->err = "division by zero";
+        return NAN;
+    }
+    if (isnan(exponent) || isnan(base)) {
+        return NAN;
+    }
+    // Every double of magnitude 2^52 or more is an integer, and so is inf
+    // for this purpose: such exponents are even, so saturate them.
+    const double huge = 4503599627370496.0;  // 2^52
+    bool integral = exponent >= huge || exponent <= -huge ||
+                    exponent == (double)(long long)exponent;
+    if (integral) {
+        double magnitude = exponent < 0.0 ? -exponent : exponent;
+        unsigned long long n =
+            magnitude >= huge ? (1ULL << 62) : (unsigned long long)magnitude;
+        double result = integer_power(base, n);
+        if (exponent >= 0.0) {
+            return result;
+        }
+        if (result == 0.0) {  // Underflow: the true result is too large
+            bool negative = base < 0.0 && (n & 1ULL);
+            return negative ? -INFINITY : INFINITY;
+        }
+        return 1.0 / result;
+    }
+
+    Function* pow_function = find_function("pow");
+    if (pow_function == NULL ||
+        (pow_function->arg_count != 2 && pow_function->arg_count != -1)) {
+        p->err = "fractional powers need pow()";
+        return NAN;
+    }
+    double args[2] = {base, exponent};
+    return pow_function->func_ptr(args, 2);
+}
+/*----------------------------------------------------------------------------*/
+/* unary := ('+' | '-') unary | primary ['^' unary]
+ * '^' is right-associative and binds tighter than a sign: -2 ^ 2 is -4. */
+static double parse_unary(Parser* p) {
+    p->s = skip_ws(p->s);
+    if (*p->s == '+' || *p->s == '-') {
+        int neg = (*p->s == '-');
+        p->s++;
+        if (!enter_nesting(p)) {
+            return NAN;
+        }
+        double v = parse_unary(p);
+        leave_nesting(p);
+        return neg ? -v : v;
+    }
+
+    double base = parse_primary(p);
+    if (p->err) {
+        return NAN;
+    }
+    p->s = skip_ws(p->s);
+    if (*p->s != '^') {
+        return base;
+    }
+    p->s++;
+    if (!enter_nesting(p)) {
+        return NAN;
+    }
+    double exponent = parse_unary(p);
+    if (p->err) {
+        return NAN;
+    }
+    leave_nesting(p);
+    return power(p, base, exponent);
+}
+/*----------------------------------------------------------------------------*/
+/* Remainder of a / b with the sign of a, like C's fmod(), without libm. The
+ * divisor is scaled by powers of two, which is exact, and each subtraction is
+ * exact because the operands are within a factor of two of each other. */
+static double modulo(double a, double b) {
+    if (isnan(a) || isnan(b) || isinf(a)) {
+        return NAN;
+    }
+    if (isinf(b)) {
+        return a;
+    }
+    double x = a < 0.0 ? -a : a;
+    double y = b < 0.0 ? -b : b;
+    double d = y;
+    while (d <= x / 2.0) {
+        d *= 2.0;
+    }
+    while (d >= y) {
+        if (x >= d) {
+            x -= d;
+        }
+        d /= 2.0;
+    }
+    return a < 0.0 ? -x : x;
+}
+/*----------------------------------------------------------------------------*/
+/* Recognize a binary operator at s. Returns its precedence, or 0 when s does
+ * not start one, and sets *op to a one-character code and *len to its length.
+ * Codes: + - * / % (MOD) & (AND) | (OR) = # (<>) < > l (<=) g (>=). */
+static int binary_operator(const char* s, char* op, size_t* len) {
+    *len = 1;
+    switch (*s) {
+        case '+':
+        case '-':
+            *op = *s;
+            return PREC_SUM;
+        case '*':
+        case '/':
+            *op = *s;
+            return PREC_TERM;
+        case '=':
+            *op = '=';
+            return PREC_RELATION;
+        case '<':
+            *op = '<';
+            if (s[1] == '>' || s[1] == '=') {
+                *op = s[1] == '>' ? '#' : 'l';
+                *len = 2;
+            }
+            return PREC_RELATION;
+        case '>':
+            *op = '>';
+            if (s[1] == '=') {
+                *op = 'g';
+                *len = 2;
+            }
+            return PREC_RELATION;
+        default:
+            break;
+    }
+    if (match_word(s, "MOD")) {
+        *op = '%';
+        *len = 3;
+        return PREC_TERM;
+    }
+    if (match_word(s, "AND")) {
+        *op = '&';
+        *len = 3;
+        return PREC_AND;
+    }
+    if (match_word(s, "OR")) {
+        *op = '|';
+        *len = 2;
+        return PREC_OR;
+    }
+    return 0;
+}
+/*----------------------------------------------------------------------------*/
+/* binary := unary (operator binary)*, by precedence climbing. Operators are
+ * left-associative. Comparisons give 1 or 0; AND and OR are logical (nonzero
+ * is true) and give 1 or 0. A plain operand costs one frame of this function,
+ * and an operator chain at most one per precedence level. */
+static double parse_binary(Parser* p, int min_prec) {
+    double lhs = parse_unary(p);
     while (!p->err) {
         p->s = skip_ws(p->s);
-        if (*p->s == '*' || *p->s == '/') {
-            char op = *p->s++;
-            double rhs = parse_factor(p);
-            if (p->err)
-                return v;
-            if (op == '*') {
-                v *= rhs;
-            } else {
+        char op = '\0';
+        size_t len = 0;
+        int prec = binary_operator(p->s, &op, &len);
+        if (prec == 0 || prec < min_prec) {
+            break;
+        }
+        p->s += len;
+        double rhs = parse_binary(p, prec + 1);
+        if (p->err) {
+            return NAN;
+        }
+        switch (op) {
+            case '+':
+                lhs += rhs;
+                break;
+            case '-':
+                lhs -= rhs;
+                break;
+            case '*':
+                lhs *= rhs;
+                break;
+            case '/':
+            case '%':
                 if (rhs == 0.0) {
                     p->err = "division by zero";
                     return NAN;
                 }
-                v /= rhs;
-            }
-        } else {
-            break;
+                lhs = op == '/' ? lhs / rhs : modulo(lhs, rhs);
+                break;
+            case '&':
+                lhs = (lhs != 0.0 && rhs != 0.0) ? 1.0 : 0.0;
+                break;
+            case '|':
+                lhs = (lhs != 0.0 || rhs != 0.0) ? 1.0 : 0.0;
+                break;
+            case '=':
+                lhs = lhs == rhs ? 1.0 : 0.0;
+                break;
+            case '#':
+                lhs = lhs != rhs ? 1.0 : 0.0;
+                break;
+            case '<':
+                lhs = lhs < rhs ? 1.0 : 0.0;
+                break;
+            case '>':
+                lhs = lhs > rhs ? 1.0 : 0.0;
+                break;
+            case 'l':
+                lhs = lhs <= rhs ? 1.0 : 0.0;
+                break;
+            default:  // 'g'
+                lhs = lhs >= rhs ? 1.0 : 0.0;
+                break;
         }
     }
-    return v;
+    return lhs;
 }
 /*----------------------------------------------------------------------------*/
 static double parse_expr(Parser* p) {
-    double v = parse_term(p);
-    while (!p->err) {
-        p->s = skip_ws(p->s);
-        if (*p->s == '+' || *p->s == '-') {
-            char op = *p->s++;
-            double rhs = parse_term(p);
-            if (p->err)
-                return v;
-            v = (op == '+') ? (v + rhs) : (v - rhs);
-        } else {
-            break;
-        }
-    }
-    return v;
+    return parse_binary(p, PREC_OR);
 }
 /*----------------------------------------------------------------------------*/
 static double parse_statement(Parser* p) {
@@ -1711,7 +1989,7 @@ static double parse_statement(Parser* p) {
     if (is_alpha_or_underscore(*p->s)) {
         char* var_name = parse_identifier(p);
         if (var_name == NULL) {
-            p->err = "out of memory";
+            p->err = p->err ? p->err : "out of memory";
             return NAN;
         }
         p->s = skip_ws(p->s);
@@ -1784,8 +2062,9 @@ void g2basic_init(void (*print_func)(const char* str)) {
     g2basic_init_math_functions();
 }
 /*----------------------------------------------------------------------------*/
-static int g2basic_eval(const char* expr, double* result, const char** error) {
-    Parser p = {.start = expr, .s = expr, .err = NULL, .depth = 0};
+static int g2basic_eval(char* expr, double* result, const char** error) {
+    Parser p = {
+        .start = expr, .buffer = expr, .s = expr, .err = NULL, .depth = 0};
     double v = parse_statement(&p);
     if (p.err) {
         if (error) {

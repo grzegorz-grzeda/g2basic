@@ -450,7 +450,7 @@ static void test_print(void) {
 
     script("PRINT errors",
            "PRINT \"open\nPRINT 1, \"open\nPRINT ;\nPRINT 1,, 2\nPRINT \"a\" "
-           "2\nPRINT 1 = 1\n"
+           "2\nPRINT 1 = 1 2\n"
            "10 PRINT 5 x\nRUN",
            "Error: unterminated string\n1 Error: unterminated string\n"
            "Error: expected number\n1 Error: expected number\n"
@@ -512,7 +512,7 @@ static void test_if(void) {
         "IF nope = 1 THEN PRINT 1\nIF 1 = nope THEN PRINT 1\nIF 1 =< 2 THEN "
         "PRINT 1\n"
         "IF 1 = 2 THEN anything at all\n10 IF 1 = 1 THEN 99\nRUN",
-        "Error: expected comparison operator\n"
+        "1\n"
         "Error: expected THEN after IF condition\n"
         "Error: invalid IF-THEN line number\n"
         "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n"
@@ -520,6 +520,116 @@ static void test_if(void) {
         "Error in line 10: line 99 not found\n");
 }
 
+static void test_operators(void) {
+    script("comparisons are values",
+           "PRINT 1 < 2, 2 < 1, 2 = 2, 1 <> 1, 3 >= 3, 2 <= 1, 5 > 4\n"
+           "x = 2 = 2\nPRINT x\nPRINT 1 + 1 = 2, 3 < 2 < 1",
+           "1 0 1 0 1 0 1\n1\n1 1\n");
+
+    script("AND, OR, NOT",
+           "PRINT 1 AND 1, 1 AND 0, 0 OR 0, 0 OR 5, NOT 0, NOT 7, NOT NOT 3\n"
+           "PRINT 1 < 2 AND 3 < 4, 1 OR 0 AND 0, NOT 1 = 2\n"
+           "a = 3\nIF a > 1 AND a < 5 THEN PRINT \"in\"\n"
+           "IF NOT a = 3 OR a = 4 THEN PRINT \"no\"\n"
+           "print 1 and 0 Or 1, not(0)\nPRINT -1 AND 2",
+           "1 0 0 1 1 0 1\n1 1 1\nin\n1 1\n1\n");
+
+    script("operator words need word boundaries",
+           "ORDER = 2\nANDY = 3\nNOTE = 4\nMODE = 5\n"
+           "PRINT ORDER + ANDY + NOTE + MODE\nPRINT 7MOD 4\nAND = 1\n"
+           "PRINT or\nFOR mod = 1 TO 2\nINPUT else\nNEXT Not",
+           "14\n3\nError: reserved word 'AND'\nError: reserved word 'OR'\n"
+           "Error: reserved word 'MOD'\nError: reserved word 'ELSE'\n"
+           "Error: reserved word 'NOT'\n");
+    check_int("reserved function name", -1,
+              g2basic_register_function("Or", 0, fn_answer));
+
+    script("MOD",
+           "PRINT 10 MOD 3, -7 MOD 3, 7 MOD -3, 5.5 MOD 2, 6 MOD 3, "
+           "2 + 7 mod 4 * 2\nPRINT 1 MOD 0\nPRINT 1e300 MOD 7 < 7",
+           "1 -1 1 1.5 0 8\nError: division by zero\n1\n");
+
+    script("powers",
+           "PRINT 2 ^ 10, 2 ^ -1, -2 ^ 2, (-2) ^ 3, 2 ^ 3 ^ 2, 2 * 3 ^ 2, "
+           "10 ^ 0, 0 ^ 0\nPRINT (-4) ^ 1, 2 ^ -2 ^ 1, 2^1e3 > 1e300\n"
+           "PRINT 0 ^ -1\nPRINT 2 ^\nPRINT 1e-200 ^ -2 > 1e300",
+           "1024 0.5 -4 -8 512 18 1 1\n-4 0.25 1\nError: division by zero\n"
+           "Error: expected number\n1\n");
+
+    reset();
+    if (find_function("pow") != NULL) {
+        feed("PRINT 4 ^ 0.5, 0 ^ 0.5", NULL);
+        check_output("fractional powers use pow()", "2 0\n");
+    }
+
+    reset();
+    clear_all_functions();  // No pow() registered
+    feed_script("PRINT 3 ^ 2, 2 ^ -1\nPRINT 4 ^ 0.5");
+    check_output("integer powers without pow()",
+                 "9 0.5\nError: fractional powers need pow()\n");
+
+    script("ELSE",
+           "IF 1 THEN PRINT \"a\" ELSE PRINT \"b\"\n"
+           "IF 0 THEN PRINT \"a\" ELSE PRINT \"b\"\n"
+           "IF 1 THEN PRINT \"a\" ELSE PRINT \"b\": PRINT \"rest\"\n"
+           "IF 0 THEN PRINT \"a\" ELSE PRINT \"b\": PRINT \"rest\"\n"
+           "IF 1 THEN IF 0 THEN PRINT 1 ELSE PRINT 2 ELSE PRINT 3\n"
+           "IF 0 THEN IF 1 THEN PRINT 1 ELSE PRINT 2 ELSE PRINT 3\n"
+           "IF 0 THEN PRINT 1 ELSE IF 0 THEN PRINT 2 ELSE PRINT 4\n"
+           "if 0 then print 1 else print \"x else y\"\n"
+           "IF 1 THEN PRINT \"ELSE\" ELSE PRINT 0\n"
+           "ELSEWHERE = 9: IF 1 THEN PRINT ELSEWHERE ELSE PRINT 0\n"
+           "IF 1 THEN x = 5 ELSE x = 6\nPRINT x",
+           "a\nb\na\nb\nrest\n2\n3\n4\nx else y\nELSE\n9\n5\n");
+
+    script("GOSUB and FOR in a THEN branch with ELSE resume on the next line",
+           "10 IF 1 THEN GOSUB 100 ELSE PRINT 2: PRINT \"else\"\n"
+           "20 IF 1 THEN FOR I = 1 TO 2 ELSE PRINT 9: PRINT \"else\"; I\n"
+           "30 NEXT I\n40 IF 0 THEN PRINT 0 ELSE GOSUB 100: PRINT \"after\"\n"
+           "50 END\n100 PRINT 100: RETURN\nRUN",
+           "100\n100\nafter\n");
+
+    script("ELSE after a number, and REM hides ELSE",
+           "IF 0 THEN X = 1ELSE PRINT 2\nIF 1 THEN X = 1ELSE PRINT 2\nPRINT X\n"
+           "IF 0 THEN REM x ELSE PRINT 8\nIF 1 THEN REM x ELSE PRINT 8",
+           "2\n1\n");
+
+    script("NOT as an operand",
+           "PRINT 1 + NOT 0, -NOT 0, 2 ^ NOT 0, 2 * NOT 0 + 1\nX = 1 = NOT 0\n"
+           "PRINT X",
+           "2 -1 2 0\n1\n");
+
+    script("exact MOD",
+           "PRINT 1e17 MOD 7, 123456789012345678 MOD 1000, 1e16 MOD 3, "
+           "1e19 MOD 3\nPRINT 1e308 MOD 1e-308 < 1e-308, 2.5 MOD 0.5, "
+           "-1e17 MOD 7",
+           "5 680 1 1\n1 0 -5\n");
+
+    reset();
+    clear_all_functions();  // No pow() registered
+    feed_script(
+        "PRINT 10 ^ -2 = 0.01, 2 ^ 1e19 > 1e300, 0.5 ^ 1e19, "
+        "(-1) ^ 1e19\nPRINT 2 ^ -1e19, 1e-200 ^ -3 > 1e300, "
+        "(-1e-200) ^ -3 < -1e300\nPRINT 0 ^ -0.5\nPRINT 0 ^ 0.5");
+    check_output("power edge cases without pow()",
+                 "1 1 0 1\n0 1 1\nError: division by zero\n"
+                 "Error: fractional powers need pow()\n");
+
+    script("ELSE with line numbers",
+           "10 IF n THEN 40 ELSE 30\n20 END\n"
+           "30 PRINT \"zero\": n = 1: GOTO 10\n40 PRINT \"one\"\nn = 0\nRUN",
+           "zero\none\n");
+
+    script("ELSE errors",
+           "IF 1 THEN PRINT 1 2 ELSE PRINT 3\nIF 1 THEN 10 20 ELSE 30\n"
+           "IF 0 THEN 1 ELSE 70000\nIF 1 THEN PRINT 1 ELSE\n"
+           "IF 0 THEN PRINT 1 ELSE\nELSE PRINT 1",
+           "1Error: expected ',' or ';' in PRINT\n"
+           "Error: Unexpected characters at end\n"
+           "Error: invalid IF-THEN line number\n"
+           "1\nError: expected number\nError: reserved word 'ELSE'\n");
+}
+/*----------------------------------------------------------------------------*/
 static void test_goto_gosub(void) {
     script(
         "GOTO and GOSUB errors",
@@ -704,8 +814,12 @@ static const char* nested_line(const char* kind, int depth) {
     }
     const char* open = strcmp(kind, "parentheses") == 0 ? "("
                        : strcmp(kind, "unary") == 0     ? "- "
+                       : strcmp(kind, "not") == 0       ? "NOT "
+                       : strcmp(kind, "power") == 0     ? "1 ^ "
                                                         : "min(";
-    const char* close = strcmp(kind, "unary") == 0 ? "" : ")";
+    const char* close =
+        strcmp(kind, "parentheses") == 0 || strcmp(kind, "calls") == 0 ? ")"
+                                                                       : "";
     len = (size_t)snprintf(line, sizeof(line), "PRINT ");
     for (int i = 0; i < depth; i++) {
         len += (size_t)snprintf(line + len, sizeof(line) - len, "%s", open);
@@ -718,7 +832,8 @@ static const char* nested_line(const char* kind, int depth) {
 }
 
 static void test_nesting_limit(void) {
-    static const char* const kinds[] = {"parentheses", "unary", "calls", "if"};
+    static const char* const kinds[] = {"parentheses", "unary", "calls",
+                                        "if",          "not",   "power"};
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
         reset();
         check_int(kinds[i], 0,
@@ -917,6 +1032,7 @@ int main(void) {
     test_print();
     test_statements_and_lines();
     test_if();
+    test_operators();
     test_goto_gosub();
     test_for_next();
     test_input();

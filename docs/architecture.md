@@ -45,10 +45,15 @@ recursive descent over that text:
 ```text
 statement  := keyword-statement | assignment | expr
 assignment := identifier '=' expr
-expr       := term (('+' | '-') term)*
-term       := factor (('*' | '/') factor)*
-factor     := ('+' | '-') factor | '(' expr ')' | identifier '(' args ')'
-            | identifier | number
+expr       := and ('OR' and)*
+and        := not ('AND' not)*
+not        := 'NOT' not | relation
+relation   := sum (('=' | '<>' | '<' | '>' | '<=' | '>=') sum)*
+sum        := term (('+' | '-') term)*
+term       := unary (('*' | '/' | 'MOD') unary)*
+unary      := ('+' | '-') unary | power
+power      := primary ['^' unary]
+primary    := '(' expr ')' | identifier '(' args ')' | identifier | number
 ```
 
 Keyword statements are dispatched from a table that pairs each keyword with
@@ -104,7 +109,8 @@ loop, or subroutine frame ends, or by `g2basic_init()`. There are no fixed
 limits apart from 8 function arguments, the 0 to 65535 line-number range, and
 64-byte buffers for formatted error messages. The parser's recursion depth is
 bounded by `G2BASIC_MAX_NESTING`: `enter_nesting()` counts each parenthesis,
-unary sign, function-call argument list, and `THEN` statement, and fails with
+unary sign, `^`, `NOT`, function-call argument list, and `IF` branch, and fails
+with
 `expression too deeply nested` past the limit, so C stack use per line has a
 fixed upper bound.
 

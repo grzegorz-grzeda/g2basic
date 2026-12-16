@@ -191,11 +191,16 @@ registers `millis()` to read its uptime clock.
   failed `INPUT` assigns none of its variables.
 - **Stack use.** Expressions are parsed recursively. `G2BASIC_MAX_NESTING`
   (default 8 when embedded, 32 standalone) bounds the nesting of parentheses,
-  unary signs, function calls, and `IF ... THEN` statements per line; deeper
+  unary signs, `^`, `NOT`, function calls, and `IF` branches per line; deeper
   lines fail with `expression too deeply nested`. Measured on Cortex-M3 with
-  GCC, BASIC needs about 910 bytes of stack at depth 0 (including a 512-byte
-  output buffer) plus up to about 230 bytes per level, for nested function
-  calls in a Debug build. Size the stack for that and set the option to match:
+  GCC in a Debug build of version 0.4, BASIC needs about 910 bytes of stack at
+  depth 0 (including a 512-byte output buffer) plus up to about 230 bytes per
+  level, for nested function calls. Since 0.5.0 a level passes through one
+  more parser function; on x86-64 that costs about 15% more, so plan for about
+  270 bytes per level and measure on your target. An operator chain that mixes
+  several precedence levels inside one nesting level (`a OR b AND c = d + e * f`)
+  adds up to five more small frames. Size the stack for that and set the
+  option to match:
 
   ```cmake
   set(G2BASIC_MAX_NESTING 4 CACHE STRING "" FORCE)

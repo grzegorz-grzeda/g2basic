@@ -42,10 +42,14 @@ calculation.
 - **Identifiers** start with a letter or underscore, followed by letters,
   digits, or underscores. Variable and function names are case-sensitive: `x`
   and `X` are different variables, and the built-in functions are lowercase.
-- **Keywords** (`PRINT`, `INPUT`, `REM`, `IF`, `THEN`, `FOR`, `TO`, `STEP`,
-  `NEXT`, `GOTO`, `GOSUB`, `RETURN`, `END`, and the commands) are case-insensitive. A keyword
-  must be followed by a space or the end of the line. `PRINT(1)` is read as a
-  call to a function named `PRINT`.
+- **Keywords** (`PRINT`, `INPUT`, `REM`, `IF`, `THEN`, `ELSE`, `FOR`, `TO`,
+  `STEP`, `NEXT`, `GOTO`, `GOSUB`, `RETURN`, `END`, and the commands) are
+  case-insensitive. A statement keyword must be followed by a space or the end
+  of the line. `PRINT(1)` is read as a call to a function named `PRINT`.
+- **Reserved words.** The operator words `AND`, `OR`, `NOT`, and `MOD`, and
+  `ELSE`, cannot be used as variable or function names in any letter case; the
+  error is `reserved word 'AND'`. Longer names that start with them, such as
+  `ORDER` or `ELSEWHERE`, are fine.
 - **Variables** are created by assignment. Reading one that was never assigned
   is the error `undefined variable 'name'`. A variable holding NaN also reads
   as undefined.
@@ -54,15 +58,42 @@ calculation.
 
 | Precedence | Operators |
 | --- | --- |
-| Highest | `( )`, function calls, unary `+` and `-` |
-| | `*`, `/` |
-| Lowest | `+`, `-` |
+| Highest | `( )`, function calls |
+| | `^` (power, right-associative) |
+| | unary `+` and `-` |
+| | `*`, `/`, `MOD` |
+| | `+`, `-` |
+| | `=`, `<>`, `<`, `>`, `<=`, `>=` |
+| | `NOT` |
+| | `AND` |
+| Lowest | `OR` |
 
-Binary operators are left-associative. There is no power operator (use
-`pow(a, b)`), no `MOD`, and no logical operators. Division by zero, including
-`0 / 0`, is the error `division by zero`.
+Binary operators are left-associative except `^`. Operator words are
+case-insensitive. Because `^` binds tighter than a unary sign, `-2 ^ 2` is -4,
+while `2 ^ -1` is 0.5.
 
-Parentheses, unary signs, function calls, and `IF ... THEN` statements can
+- **Division and `MOD`.** Division by zero, including `0 / 0` and `x MOD 0`, is
+  the error `division by zero`. `a MOD b` is the remainder of `a / b` with the
+  quotient truncated toward zero, so it has the sign of `a`: `-7 MOD 3` is -1,
+  and `5.5 MOD 2` is 1.5. The result is exact for all finite operands, also
+  for large ones such as `1e17 MOD 7`.
+- **Powers.** An integer exponent is computed by repeated multiplication, so
+  `2 ^ 10` is exactly 1024, `10 ^ -2` is 0.01, and no math functions are
+  needed. Very large exponents give `inf`, 0, or 1 as expected. `0 ^ 0` is 1,
+  and 0 raised to any negative power is `division by zero`. Any other exponent
+  calls the `pow` function; without one the error is
+  `fractional powers need pow()`.
+- **Comparisons** are values: 1 when true, 0 when false. `PRINT 2 > 1` prints
+  1, and `x = a = b` stores whether `a` equals `b`. Chained comparisons work
+  left to right: `3 < 2 < 1` is `(3 < 2) < 1`, which is 1.
+- **`AND`, `OR`, and `NOT`** are logical, not bitwise: any nonzero value is
+  true, and the result is 1 or 0. Both sides are always evaluated. This differs
+  from Microsoft BASIC, where true is -1 and these operators work on bits.
+  `NOT` applies to everything after it up to the next `AND` or `OR`, also in
+  the middle of an expression: `2 * NOT 0 + 1` is `2 * NOT (0 + 1)`, which is
+  0.
+
+Parentheses, unary signs, `^`, `NOT`, function calls, and `IF` branches can
 nest up to `G2BASIC_MAX_NESTING` levels in one line: 32 in a standalone build,
 8 by default when embedded, and whatever the host configures (4 on HomeCore's
 8 KB board). Sibling groups do not add up: `((1)) + ((2))` nests two levels.
@@ -82,21 +113,39 @@ checks the argument count. See [built-in functions](#built-in-functions).
 | `GOTO n` | Continues at line `n`. |
 | `GOSUB n` | Saves the next line as the return point and continues at line `n`. |
 | `RETURN` | Continues at the most recent `GOSUB` return point. |
-| `IF a op b THEN n` | If the comparison is true, continues at line `n`. |
-| `IF a op b THEN statement` | If the comparison is true, runs one statement. It can be another `IF`. |
+| `IF expr THEN n` | If `expr` is nonzero, continues at line `n`. |
+| `IF expr THEN statement` | If `expr` is nonzero, runs one statement. It can be another `IF`. |
+| `IF expr THEN a ELSE b` | Runs `a` if `expr` is nonzero, otherwise `b`. Each branch is a line number or one statement. |
 | `FOR v = a TO b [STEP s]` | Starts a loop; see below. |
 | `NEXT v` | Ends the innermost loop's body; `v` must name its variable. |
 | `END` | Stops the program. |
 
-`IF` compares two expressions with `=`, `<>`, `<`, `>`, `<=`, or `>=`.
-Comparisons exist only in `IF`; they are not values. When the comparison is
-false, the rest of the line is skipped, including statements after `:`. When it
-is true, the `THEN` statement runs and execution continues with the statements
-after it:
+The condition of `IF` is any expression; nonzero is true. Without `ELSE`, a
+false condition skips the rest of the line, including statements after `:`. A
+true one runs the `THEN` branch and continues with the statements after it:
 
 ```basic
-10 IF X > 9 THEN PRINT "big": X = 9
+10 IF X > 9 AND X < 100 THEN PRINT "two digits": X = 9
 ```
+
+With `ELSE`, exactly one branch runs. A true condition runs the `THEN` branch
+and skips the rest of the line; a false one runs the `ELSE` branch and
+continues with the statements after it. This matches Microsoft BASIC, where the
+statements after `ELSE` belong to the `ELSE` branch:
+
+```basic
+10 IF N = 0 THEN PRINT "zero" ELSE PRINT "nonzero": N = 0
+20 IF A THEN IF B THEN 100 ELSE 200 ELSE 300
+```
+
+`ELSE` belongs to the nearest `IF` without one, so line 20 jumps to 100 when
+both `A` and `B` are true, to 200 when only `A` is, and to 300 otherwise. The
+whole `IF ... THEN ... ELSE ...` must be one statement: a `:` between `THEN`
+and `ELSE` ends the `IF` early. A `REM` in the `THEN` branch turns the rest of
+the line into a comment, `ELSE` included. The branch that does not run is not
+checked, so a mistake in it shows only when it runs. `GOSUB` and `FOR` in a
+`THEN` branch that has an `ELSE` resume on the next line, because the rest of
+the line belongs to `ELSE`.
 
 ### Printing
 
@@ -204,9 +253,8 @@ the limits described in [development](development.md#approximate-math).
 
 ## Not supported
 
-String variables and string expressions, `LET`, arrays (`DIM`), `ELSE`,
-`AND`/`OR`/`NOT`, `^`, `MOD`, `ON ... GOTO`, `STOP`/`CONT`, `'` comments, and
-saving or loading programs.
+String variables and string expressions, `LET`, arrays (`DIM`),
+`ON ... GOTO`, `STOP`/`CONT`, `'` comments, and saving or loading programs.
 
 ## Error messages
 
@@ -216,23 +264,24 @@ printed as `Error in line N: message`.
 | Message | Cause |
 | --- | --- |
 | `expected number` | A value was expected, including after an operator or for a string literal outside `PRINT` and `INPUT`. |
-| `expected ',' or ';' in PRINT` | Text after a `PRINT` item that is not `,`, `;`, or the end of the statement, as in `PRINT 1 2` or `PRINT 2 ^ 3`. |
+| `expected ',' or ';' in PRINT` | Text after a `PRINT` item that is not `,`, `;`, or the end of the statement, as in `PRINT 1 2` or `PRINT 1 x`. |
 | `unterminated string` | A string literal has no closing `"`. |
 | `INPUT not supported by host` | The host did not set a line reader. |
 | `expected variable name after INPUT`, `expected ';' or ',' after INPUT prompt` | Malformed `INPUT`. |
 | `too many INPUT variables` | More than 8 variables in one `INPUT`. |
 | `input interrupted` | The host's line reader failed, for example on Ctrl-C or end of input. |
+| `reserved word 'AND'` | `AND`, `OR`, `NOT`, `MOD`, or `ELSE` used as a name. |
+| `fractional powers need pow()` | `^` with a non-integer exponent when no `pow` function is registered. |
 | `out of memory` | Storing a line, creating a variable, or running a statement needed memory that was not available. |
 | `line N not found` | `GOTO`, `GOSUB`, `THEN`, or `RETURN` targets a missing line. |
 | `undefined variable 'name'` | The variable was never assigned, or holds NaN. |
 | `unknown function 'name'` | No function with that exact name is registered. |
 | `function 'name' expects N arguments, got M` | Wrong argument count. |
 | `too many function arguments` | More than 8 arguments. |
-| `expression too deeply nested` | More than `G2BASIC_MAX_NESTING` nested parentheses, unary signs, function calls, or `IF ... THEN` statements. |
+| `expression too deeply nested` | More than `G2BASIC_MAX_NESTING` nested parentheses, unary signs, `^`, `NOT`, function calls, or `IF` branches. |
 | `division by zero` | The divisor is zero. |
 | `expected '('` / `expected ')'` | Unbalanced parentheses or a malformed call. |
-| `Unexpected characters at end` | Extra text after a complete statement, such as `x = 2 ^ 3`. |
-| `expected comparison operator` | `IF` without `=`, `<>`, `<`, `>`, `<=`, or `>=`. |
+| `Unexpected characters at end` | Extra text after a complete statement, such as `x = 2 3`. |
 | `expected THEN after IF condition` | `IF` without `THEN`. |
 | `GOTO requires a line number`, `GOSUB requires a line number` | The target is not a number. |
 | `invalid GOTO line number`, and similar | The target is outside 0 to 65535. |
