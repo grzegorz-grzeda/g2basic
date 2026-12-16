@@ -319,12 +319,12 @@ static void test_functions(void) {
     check_int("duplicate custom name", -1, g2basic_register_function("answer", 1, fn_sum));
     check_int("built-in name is taken", -1, g2basic_register_function("min", 2, fn_sum));
     feed_script("PRINT answer(), sum(), sum(1, 2, 3, 4, 5, 6, 7, 8)\n"
-                "PRINT min(3, 1, 2), max(3, 1, 2), min(5), max(-5)\n"
+                "PRINT min(3, 1, 2), max(3, 1, 2), min(5), max(-5), min(), max()\n"
                 "PRINT answer(1)\nPRINT sum(1, 2, 3, 4, 5, 6, 7, 8, 9)\n"
                 "PRINT missing(1)\nx = nan_()\nPRINT x\nPRINT sum(1, 2\n"
                 "PRINT ANSWER()");
     check_output("custom and built-in functions",
-                 "42 0 36\n1 3 5 -5\n"
+                 "42 0 36\n1 3 5 -5 0 0\n"
                  "Error: function 'answer' expects 0 arguments, got 1\n"
                  "Error: too many function arguments\n"
                  "Error: unknown function 'missing'\n"

@@ -2,6 +2,8 @@
 
 [![Build Linux Executable](https://github.com/grzegorz-grzeda/g2basic/actions/workflows/build-linux.yml/badge.svg)](https://github.com/grzegorz-grzeda/g2basic/actions/workflows/build-linux.yml)
 [![API documentation](https://github.com/grzegorz-grzeda/g2basic/actions/workflows/docs.yml/badge.svg)](https://grzegorz-grzeda.github.io/g2basic/)
+[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fgrzegorz-grzeda.github.io%2Fg2basic%2Fbadges%2Ftests.json)](https://github.com/grzegorz-grzeda/g2basic/actions/workflows/build-linux.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fgrzegorz-grzeda.github.io%2Fg2basic%2Fbadges%2Fcoverage.json)](docs/development.md#tests)
 
 G2Basic is a small BASIC interpreter written in C for microcontrollers and other
 embedded hosts. A host passes it one line at a time: numbered lines build a

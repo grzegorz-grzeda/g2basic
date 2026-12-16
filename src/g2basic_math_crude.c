@@ -229,7 +229,7 @@ static double func_ceil(double args[], int count) {
 /*--------------------------------------------------------------------------------------------------------------------*/
 static double func_min(double args[], int count) {
     if (count < 1)
-        return NAN;
+        return 0.0;
     double min_val = args[0];
     for (int i = 1; i < count; i++) {
         if (args[i] < min_val)
@@ -240,7 +240,7 @@ static double func_min(double args[], int count) {
 /*--------------------------------------------------------------------------------------------------------------------*/
 static double func_max(double args[], int count) {
     if (count < 1)
-        return NAN;
+        return 0.0;
     double max_val = args[0];
     for (int i = 1; i < count; i++) {
         if (args[i] > max_val)

@@ -67,9 +67,7 @@ jobs:
       run: |
         cmake -S . -B build-cov -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="--coverage -O0"
         cmake --build build-cov -j$(nproc)
-        ctest --test-dir build-cov --output-on-failure
-        cd build-cov/tests/CMakeFiles/test_g2basic.dir
-        gcov -b -o . test_g2basic.c.gcda | grep -A4 "src/g2basic.c'"
+        python3 tests/make_badges.py build-cov build-cov/badges
 
     - name: Upload executable artifact
       uses: actions/upload-artifact@v4

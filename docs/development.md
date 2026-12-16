@@ -116,7 +116,15 @@ of the lines; the rest are defensive checks that cannot fail, such as
 `parse_identifier()` returning `NULL` for input its callers already checked.
 
 CI runs CTest in a Release build, again with the sanitizers, and once more
-with coverage, printing the summary.
+with coverage through `tests/make_badges.py`, which prints the summary. The
+API documentation workflow runs the same script and publishes `tests.json`
+and `coverage.json` under `badges/` on GitHub Pages; the README's Tests and
+Coverage badges read them through shields.io, so they update when `main` is
+pushed:
+
+```bash
+python3 tests/make_badges.py build-cov build-cov/badges
+```
 
 CI also runs a Fibonacci program through the interactive example as a smoke
 test; run the same check locally:

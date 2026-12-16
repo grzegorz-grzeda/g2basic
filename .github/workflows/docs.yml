@@ -36,6 +36,16 @@ jobs:
           test -n "$version"
           G2BASIC_DOCS_VERSION="$version (${GITHUB_SHA::7})" doxygen Doxyfile
 
+      # Test and coverage badges for the README, served from GitHub Pages as
+      # shields.io endpoints. A failing run still publishes a red badge; the
+      # Build Linux Executable workflow is the one that fails.
+      - name: Generate test badges
+        continue-on-error: true
+        run: |
+          cmake -S . -B build-cov -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="--coverage -O0"
+          cmake --build build-cov -j$(nproc)
+          python3 tests/make_badges.py build-cov build/docs/badges
+
       # Uploaded on every run so pull requests can download a preview;
       # deploy-docs publishes it only for pushes to the default branch.
       - name: Upload Pages artifact

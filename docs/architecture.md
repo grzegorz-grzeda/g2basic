@@ -19,6 +19,7 @@ is no tokenizer, bytecode, or syntax tree.
 | `tests/check_nesting.py` | Nesting-limit checks through the interactive example |
 | `tests/check_terminal.py` | Strings, `:`, `REM`, `INPUT`, errors, and break through the interactive example |
 | `tests/test_g2basic.c` | Unit tests of the API and language, including allocation failures |
+| `tests/make_badges.py` | Runs CTest and gcov and writes the README's test and coverage badges |
 | `docs/` | Guides and the Doxygen main page, theme, and header |
 
 CMake compiles `g2basic.c` and exactly one backend into the `g2basic` library.

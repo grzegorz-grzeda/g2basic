@@ -5,6 +5,14 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.3.0] - 2026-12-16
+
+### Changed
+- **Breaking:** `min()` and `max()` without arguments return 0 with every math
+  backend. The libm and approximation backends returned NaN, so the result
+  depended on the build configuration; embedded builds without math functions
+  already returned 0.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
