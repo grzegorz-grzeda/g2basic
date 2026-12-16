@@ -63,6 +63,13 @@
 #define G2BASIC_INPUT_BUFFER_SIZE 128
 #endif
 
+/* Longest string value in bytes. Strings live on the heap; this bounds how
+ * much one value or one concatenation can allocate. Override with
+ * -DG2BASIC_MAX_STRING_LENGTH. */
+#ifndef G2BASIC_MAX_STRING_LENGTH
+#define G2BASIC_MAX_STRING_LENGTH 255
+#endif
+
 /** @brief Maximum number of variables one INPUT statement can read */
 #define MAX_INPUT_VARS 8
 
@@ -125,6 +132,19 @@ typedef struct Variable {
     double value;          /**< Variable value (double precision float) */
     struct Variable* next; /**< Pointer to next variable in linked list */
 } Variable;
+/*----------------------------------------------------------------------------*/
+/**
+ * @brief String variable: a name ending in '$' and its value
+ *
+ * A NULL value marks a variable that exists but is undefined; INPUT creates
+ * such nodes first so that assigning several values cannot fail halfway.
+ */
+typedef struct StringVariable {
+    char* name;                  /**< Name including the trailing '$' */
+    char* value;                 /**< Heap copy of the value, or NULL */
+    struct StringVariable* next; /**< Next string variable */
+} StringVariable;
+
 /*----------------------------------------------------------------------------*/
 
 /**
@@ -231,6 +251,7 @@ typedef struct GosubStackEntry {
 /* Global Variables - Internal interpreter state */
 
 static Variable* variables_head = NULL; /**< Head of variables linked list */
+static StringVariable* string_variables_head = NULL; /**< String variables */
 static Function* functions_head = NULL; /**< Head of functions linked list */
 static ProgramLine* program_head =
     NULL;                         /**< Head of program lines linked list */
@@ -289,6 +310,22 @@ typedef struct {
     unsigned depth;  /**< Current nesting level, at most G2BASIC_MAX_NESTING */
 } Parser;
 /*----------------------------------------------------------------------------*/
+/** @brief A string value under evaluation: heap text and its length */
+typedef struct {
+    char* text; /**< NUL-terminated heap copy, owned by the holder */
+    size_t len; /**< Length in bytes, at most G2BASIC_MAX_STRING_LENGTH */
+} Str;
+
+static void str_free(Str* str);
+static bool operand_is_string(const char* s);
+static bool expression_is_string(const char* s, bool group);
+static bool string_followed_by_operator(Parser* p);
+static bool parse_string_expr(Parser* p, Str* out);
+static bool parse_name(Parser* p, char** name, bool* is_string);
+static bool call_string_number_function(Parser* p,
+                                        const char* name,
+                                        double* result);
+/*----------------------------------------------------------------------------*/
 /* Enter one nesting level; fails with an error instead of recursing deeper.
  * Pair each successful call with leave_nesting() on the success path. Error
  * paths may skip it: a parser with err set is never used again. */
@@ -335,6 +372,9 @@ typedef struct Keyword {
    unary := ('+'|'-') unary | power
    power := primary ['^' unary]
    primary := NUMBER | VARIABLE | function_call | '(' expr ')'
+             | 'NOT' binary | string_expr relop string_expr
+   string_expr := string_term ('+' string_term)*
+   string_term := STRING | NAME$ | NAME$ '(' args ')' | '(' string_expr ')'
    function_call := IDENTIFIER '(' arg_list ')'
    arg_list := expr (',' expr)*
 */
@@ -430,6 +470,18 @@ static int is_alpha_or_underscore(char c) {
 /*----------------------------------------------------------------------------*/
 static int is_alnum_or_underscore(char c) {
     return isalnum((unsigned char)c) || c == '_';
+}
+/*----------------------------------------------------------------------------*/
+/* Case-insensitive comparison of a name with an upper-case built-in name. */
+static bool name_is(const char* name, const char* builtin) {
+    while (*builtin != '\0') {
+        if (toupper((unsigned char)*name) != *builtin) {
+            return false;
+        }
+        name++;
+        builtin++;
+    }
+    return *name == '\0';
 }
 /*----------------------------------------------------------------------------*/
 /* Match an operator word such as AND, in any letter case, that is not the
@@ -551,6 +603,47 @@ static void clear_all_variables(void) {
         free(to_delete);
     }
     variables_head = NULL;
+
+    StringVariable* string_var = string_variables_head;
+    while (string_var != NULL) {
+        StringVariable* to_delete = string_var;
+        string_var = string_var->next;
+        free(to_delete->name);
+        free(to_delete->value);
+        free(to_delete);
+    }
+    string_variables_head = NULL;
+}
+/*----------------------------------------------------------------------------*/
+static StringVariable* find_string_variable(const char* name) {
+    for (StringVariable* v = string_variables_head; v != NULL; v = v->next) {
+        if (strcmp(v->name, name) == 0) {
+            return v;
+        }
+    }
+    return NULL;
+}
+/*----------------------------------------------------------------------------*/
+/* Find or create a string variable; a new one is undefined (NULL value).
+ * Returns NULL when memory runs out. */
+static StringVariable* ensure_string_variable(const char* name) {
+    StringVariable* v = find_string_variable(name);
+    if (v != NULL) {
+        return v;
+    }
+    v = (StringVariable*)calloc(1, sizeof(StringVariable));
+    if (v == NULL) {
+        return NULL;
+    }
+    v->name = (char*)calloc(strlen(name) + 1, sizeof(char));
+    if (v->name == NULL) {
+        free(v);
+        return NULL;
+    }
+    strcpy(v->name, name);
+    v->next = string_variables_head;
+    string_variables_head = v;
+    return v;
 }
 
 /**
@@ -717,6 +810,16 @@ int g2basic_register_function(const char* name,
     }
     for (const char* const* word = reserved_words; *word != NULL; word++) {
         if (match_word(name, *word)) {
+            return -1;
+        }
+    }
+    // Built-in string functions take precedence in calls, so a function
+    // with one of their names could never be called.
+    static const char* const string_number_functions[] = {"LEN", "ASC", "VAL",
+                                                          "INSTR", NULL};
+    for (const char* const* builtin = string_number_functions; *builtin != NULL;
+         builtin++) {
+        if (name_is(name, *builtin)) {
             return -1;
         }
     }
@@ -1017,13 +1120,27 @@ static double parse_print_statement(Parser* p) {
 
     p->s = skip_ws(p->s);
     while (*p->s != '\0') {
-        if (*p->s == '"') {
-            const char* text = NULL;
-            size_t len = 0;
-            if (!parse_string_literal(p, &text, &len)) {
+        const char* item = p->s;
+        const char* text = NULL;
+        size_t len = 0;
+        Str str = {NULL, 0};
+        // A literal on its own prints directly, at any length; anything else
+        // is a string expression or a number expression.
+        if (*p->s == '"' && parse_string_literal(p, &text, &len) &&
+            strchr(",;", *skip_ws(p->s)) != NULL) {
+            print_span(text, len);
+        } else if (p->err != NULL) {
+            return NAN;
+        } else if (p->s = item, expression_is_string(item, false)) {
+            if (!parse_string_expr(p, &str)) {
                 return NAN;
             }
-            print_span(text, len);
+            if (string_followed_by_operator(p)) {
+                str_free(&str);
+                return NAN;
+            }
+            print_span(str.text, str.len);
+            str_free(&str);
         } else {
             double value = parse_expr(p);
             if (p->err) {
@@ -1203,6 +1320,11 @@ static double parse_for_statement(Parser* p) {
         return NAN;
     }
 
+    if (*p->s == '$') {
+        p->err = "type mismatch";  // FOR needs a number variable
+        free(var_name);
+        return NAN;
+    }
     p->s = skip_ws(p->s);
 
     // Expect '='
@@ -1305,6 +1427,11 @@ static double parse_next_statement(Parser* p) {
     char* var_name = parse_identifier(p);
     if (var_name == NULL) {
         p->err = p->err ? p->err : "out of memory";
+        return NAN;
+    }
+    if (*p->s == '$') {
+        p->err = "type mismatch";  // FOR loops use number variables
+        free(var_name);
         return NAN;
     }
 
@@ -1426,19 +1553,53 @@ static double parse_rem_statement(Parser* p) {
     return 0.0;
 }
 /*----------------------------------------------------------------------------*/
-/* Parse count comma-separated numbers typed for INPUT. Returns false when the
- * line has too few, too many, or invalid values. */
-static bool parse_input_values(const char* line, double values[], int count) {
+/** @brief One value typed for INPUT: a number, or a span of the input line */
+typedef struct {
+    double number;    /**< Value of a number variable */
+    const char* text; /**< Start of a string value inside the line */
+    size_t len;       /**< Length of the string value */
+} InputField;
+/*----------------------------------------------------------------------------*/
+/* Split a line typed for INPUT into count comma-separated values, numbers or
+ * strings as is_string says. A string may be quoted to hold commas or
+ * leading spaces. Returns false when the line has too few, too many, or
+ * invalid values. */
+static bool parse_input_fields(const char* line,
+                               const bool is_string[],
+                               InputField fields[],
+                               int count) {
     const char* s = line;
     for (int i = 0; i < count; i++) {
         s = skip_ws(s);
-        char* endptr = NULL;
-        double value = strtod(s, &endptr);
-        if (endptr == s || isnan(value)) {
+        if (is_string[i] && *s == '"') {
+            const char* end = strchr(s + 1, '"');
+            if (end == NULL) {
+                return false;
+            }
+            fields[i].text = s + 1;
+            fields[i].len = (size_t)(end - s - 1);
+            s = skip_ws(end + 1);
+        } else if (is_string[i]) {
+            const char* end = s + strcspn(s, ",");
+            const char* last = end;
+            while (last > s && isspace((unsigned char)last[-1])) {
+                last--;
+            }
+            fields[i].text = s;
+            fields[i].len = (size_t)(last - s);
+            s = end;
+        } else {
+            char* endptr = NULL;
+            double value = strtod(s, &endptr);
+            if (endptr == s || isnan(value)) {
+                return false;
+            }
+            fields[i].number = value;
+            s = skip_ws(endptr);
+        }
+        if (is_string[i] && fields[i].len > G2BASIC_MAX_STRING_LENGTH) {
             return false;
         }
-        values[i] = value;
-        s = skip_ws(endptr);
         if (i < count - 1) {
             if (*s != ',') {
                 return false;
@@ -1449,9 +1610,45 @@ static bool parse_input_values(const char* line, double values[], int count) {
     return *skip_ws(s) == '\0';
 }
 /*----------------------------------------------------------------------------*/
+/* Store the values read by INPUT. All memory is taken first, so a failure
+ * assigns none of the variables. */
+static bool store_input(char* names[],
+                        const bool is_string[],
+                        const InputField fields[],
+                        int count) {
+    char* copies[MAX_INPUT_VARS] = {NULL};
+    StringVariable* targets[MAX_INPUT_VARS] = {NULL};
+    bool ok = true;
+    for (int i = 0; i < count && ok; i++) {
+        if (!is_string[i]) {
+            // Create a missing number variable as undefined (NaN)
+            ok = !isnan(get_variable(names[i])) || set_variable(names[i], NAN);
+            continue;
+        }
+        copies[i] = (char*)calloc(fields[i].len + 1, sizeof(char));
+        targets[i] = ensure_string_variable(names[i]);
+        ok = copies[i] != NULL && targets[i] != NULL;
+        if (copies[i] != NULL) {
+            memcpy(copies[i], fields[i].text, fields[i].len);
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        if (!ok) {
+            free(copies[i]);
+        } else if (is_string[i]) {
+            free(targets[i]->value);
+            targets[i]->value = copies[i];
+        } else {
+            (void)set_variable(names[i], fields[i].number);  // Exists
+        }
+    }
+    return ok;
+}
+/*----------------------------------------------------------------------------*/
 static double parse_input_statement(Parser* p) {
     char* names[MAX_INPUT_VARS];
-    double values[MAX_INPUT_VARS];
+    bool is_string[MAX_INPUT_VARS];
+    InputField fields[MAX_INPUT_VARS];
     char buffer[G2BASIC_INPUT_BUFFER_SIZE];
     const char* prompt = NULL;
     size_t prompt_len = 0;
@@ -1487,8 +1684,7 @@ static double parse_input_statement(Parser* p) {
             p->err = "too many INPUT variables";
             break;
         }
-        names[count] = parse_identifier(p);
-        if (names[count] == NULL) {
+        if (!parse_name(p, &names[count], &is_string[count])) {
             p->err = p->err ? p->err : "out of memory";
             break;
         }
@@ -1514,17 +1710,9 @@ static double parse_input_statement(Parser* p) {
         }
         buffer[sizeof(buffer) - 1] = '\0';
         buffer[strcspn(buffer, "\r\n")] = '\0';
-        if (parse_input_values(buffer, values, count)) {
-            // Create missing variables first, as undefined (NaN), so a
-            // failure assigns none of them; then assign, which cannot fail.
-            for (int i = 0; i < count && p->err == NULL; i++) {
-                if (isnan(get_variable(names[i])) &&
-                    !set_variable(names[i], NAN)) {
-                    p->err = "out of memory";
-                }
-            }
-            for (int i = 0; i < count && p->err == NULL; i++) {
-                (void)set_variable(names[i], values[i]);
+        if (parse_input_fields(buffer, is_string, fields, count)) {
+            if (!store_input(names, is_string, fields, count)) {
+                p->err = "out of memory";
             }
             break;
         }
@@ -1714,6 +1902,11 @@ static double parse_primary(Parser* p) {
         return v;
     }
 
+    if (*p->s == '"') {
+        p->err = "type mismatch";
+        return NAN;
+    }
+
     if (is_alpha_or_underscore(*p->s)) {
         const char* start = p->s;
         char* identifier = parse_identifier(p);
@@ -1721,10 +1914,18 @@ static double parse_primary(Parser* p) {
             p->err = p->err ? p->err : "out of memory";
             return NAN;
         }
+        if (*p->s == '$') {
+            free(identifier);
+            p->err = "type mismatch";
+            return NAN;
+        }
         p->s = skip_ws(p->s);
 
         if (*p->s == '(') {
-            double result = parse_function_call(p, identifier);
+            double result = NAN;
+            if (!call_string_number_function(p, identifier, &result)) {
+                result = parse_function_call(p, identifier);
+            }
             free(identifier);
             return result;
         } else {
@@ -1907,8 +2108,20 @@ static int binary_operator(const char* s, char* op, size_t* len) {
  * left-associative. Comparisons give 1 or 0; AND and OR are logical (nonzero
  * is true) and give 1 or 0. A plain operand costs one frame of this function,
  * and an operator chain at most one per precedence level. */
+static double parse_string_comparison(Parser* p);
 static double parse_binary(Parser* p, int min_prec) {
-    double lhs = parse_unary(p);
+    double lhs;
+    if (operand_is_string(p->s)) {
+        // Strings appear in number expressions only as comparisons, which
+        // bind tighter than NOT, AND, and OR but not than arithmetic
+        if (min_prec > PREC_RELATION) {
+            p->err = "type mismatch";
+            return NAN;
+        }
+        lhs = parse_string_comparison(p);
+    } else {
+        lhs = parse_unary(p);
+    }
     while (!p->err) {
         p->s = skip_ws(p->s);
         char op = '\0';
@@ -1973,6 +2186,496 @@ static double parse_expr(Parser* p) {
     return parse_binary(p, PREC_OR);
 }
 /*----------------------------------------------------------------------------*/
+/* STRINGS */
+/*----------------------------------------------------------------------------*/
+static void str_free(Str* str) {
+    free(str->text);
+    str->text = NULL;
+    str->len = 0;
+}
+/*----------------------------------------------------------------------------*/
+/* Make out a copy of len bytes of text. */
+static bool str_make(Parser* p, Str* out, const char* text, size_t len) {
+    out->text = NULL;
+    out->len = 0;
+    if (len > G2BASIC_MAX_STRING_LENGTH) {
+        p->err = "string too long";
+        return false;
+    }
+    out->text = (char*)calloc(len + 1, sizeof(char));
+    if (out->text == NULL) {
+        p->err = "out of memory";
+        return false;
+    }
+    memcpy(out->text, text, len);
+    out->len = len;
+    return true;
+}
+/*----------------------------------------------------------------------------*/
+/* Read an identifier, with a trailing '$' for string names. On failure
+ * returns false: p->err is set for a reserved word, unset for out of
+ * memory. */
+static bool parse_name(Parser* p, char** name, bool* is_string) {
+    *name = parse_identifier(p);
+    *is_string = false;
+    if (*name == NULL) {
+        return false;
+    }
+    if (*p->s == '$') {
+        size_t len = strlen(*name);
+        char* longer = (char*)realloc(*name, len + 2);
+        if (longer == NULL) {
+            free(*name);
+            *name = NULL;
+            return false;
+        }
+        longer[len] = '$';
+        longer[len + 1] = '\0';
+        *name = longer;
+        *is_string = true;
+        p->s++;
+    }
+    return true;
+}
+/*----------------------------------------------------------------------------*/
+/* Does a number operator appear at the top level of the text? Scans from s
+ * to the ')' that closes the group when group is true, otherwise to a ',' or
+ * ';' at the top level or the end. Comparisons and AND, OR, and NOT always
+ * give numbers. Strings, nested parentheses, and numbers such as 1E5 are
+ * skipped; nothing is evaluated. */
+static bool has_number_operator(const char* s, bool group) {
+    int depth = 0;
+    while (*s != '\0') {
+        if (*s == '"') {
+            const char* end = strchr(s + 1, '"');
+            if (end == NULL) {
+                return false;
+            }
+            s = end + 1;
+        } else if (*s == '(') {
+            depth++;
+            s++;
+        } else if (*s == ')') {
+            if (depth == 0) {
+                return false;  // Only a group can end here
+            }
+            depth--;
+            s++;
+        } else if (depth == 0 && !group && (*s == ',' || *s == ';')) {
+            return false;
+        } else if (depth == 0 && (*s == '=' || *s == '<' || *s == '>')) {
+            return true;
+        } else if (isdigit((unsigned char)*s) || *s == '.') {
+            char* end = NULL;
+            (void)strtod(s, &end);
+            s = end > s ? end : s + 1;
+        } else if (is_alpha_or_underscore(*s)) {
+            if (depth == 0 && (match_word(s, "AND") || match_word(s, "OR") ||
+                               match_word(s, "NOT"))) {
+                return true;
+            }
+            while (is_alnum_or_underscore(*s)) {
+                s++;
+            }
+        } else {
+            s++;
+        }
+    }
+    return false;
+}
+/*----------------------------------------------------------------------------*/
+/* Is the expression at s a string expression? Decided from the text alone:
+ * it is one when its first operand is a string (a literal or a name ending
+ * in '$') and no comparison, AND, OR, or NOT turns it into a number. A
+ * parenthesized first operand is judged the same way, group by group. */
+static bool expression_is_string(const char* s, bool group) {
+    if (has_number_operator(s, group)) {
+        return false;
+    }
+    s = skip_ws(s);
+    while (*s == '(') {
+        if (has_number_operator(s + 1, true)) {
+            return false;
+        }
+        s = skip_ws(s + 1);
+    }
+    if (*s == '"') {
+        return true;
+    }
+    if (!is_alpha_or_underscore(*s)) {
+        return false;
+    }
+    while (is_alnum_or_underscore(*s)) {
+        s++;
+    }
+    return *s == '$';
+}
+/*----------------------------------------------------------------------------*/
+/* Is the operand at s a string? Unlike expression_is_string(), a comparison
+ * after the operand does not count: in A$ = B$ the operand A$ is a string. */
+static bool operand_is_string(const char* s) {
+    s = skip_ws(s);
+    if (*s == '(') {
+        return expression_is_string(s + 1, true);
+    }
+    if (*s == '"') {
+        return true;
+    }
+    if (!is_alpha_or_underscore(*s)) {
+        return false;
+    }
+    while (is_alnum_or_underscore(*s)) {
+        s++;
+    }
+    return *s == '$';
+}
+/*----------------------------------------------------------------------------*/
+/* Convert a numeric argument to a count or position: a whole number from 0
+ * up. Larger values are clamped, as no string is that long. */
+static bool to_count(Parser* p, double value, size_t* out) {
+    if (isnan(value) || value < 0.0) {
+        p->err = "invalid argument";
+        return false;
+    }
+    *out = value > 1.0e9 ? (size_t)1000000000 : (size_t)value;
+    return true;
+}
+/*----------------------------------------------------------------------------*/
+/* Parse ", expr" inside a built-in's argument list. */
+static double parse_next_number_arg(Parser* p) {
+    expect(p, ',');
+    if (p->err) {
+        return NAN;
+    }
+    return parse_expr(p);
+}
+/*----------------------------------------------------------------------------*/
+/* Call a string function NAME$(...) whose name (with '$') is name; p->s is
+ * at '('. Returns false if name is not a string function (p->err unset). */
+static bool call_string_function(Parser* p, const char* name, Str* out) {
+    enum { LEFT, RIGHT, MID, CHR, STR } which;
+    if (name_is(name, "LEFT$")) {
+        which = LEFT;
+    } else if (name_is(name, "RIGHT$")) {
+        which = RIGHT;
+    } else if (name_is(name, "MID$")) {
+        which = MID;
+    } else if (name_is(name, "CHR$")) {
+        which = CHR;
+    } else if (name_is(name, "STR$")) {
+        which = STR;
+    } else {
+        static char msg[64];
+        snprintf(msg, sizeof(msg), "unknown function '%.40s'", name);
+        p->err = msg;
+        return false;
+    }
+
+    expect(p, '(');
+    if (p->err || !enter_nesting(p)) {
+        return false;
+    }
+
+    Str arg = {NULL, 0};
+    bool ok = false;
+    if (which == CHR || which == STR) {
+        double value = parse_expr(p);
+        if (p->err == NULL && which == CHR) {
+            if (!(value >= 1.0 && value < 256.0)) {
+                p->err = "invalid argument";
+            } else {
+                char c = (char)(unsigned char)value;
+                ok = str_make(p, out, &c, 1);
+            }
+        } else if (p->err == NULL) {
+            char text[32];
+            snprintf(text, sizeof(text), "%.*g", 15, value);
+            ok = str_make(p, out, text, strlen(text));
+        }
+    } else if (parse_string_expr(p, &arg)) {
+        size_t first = 0;
+        size_t count = 0;
+        double n = parse_next_number_arg(p);
+        if (p->err == NULL && to_count(p, n, &count)) {
+            if (which == LEFT) {
+                count = count < arg.len ? count : arg.len;
+            } else if (which == RIGHT) {
+                count = count < arg.len ? count : arg.len;
+                first = arg.len - count;
+            } else {  // MID$(s$, start[, count]): start counts from 1
+                if (count < 1) {
+                    p->err = "invalid argument";
+                } else {
+                    first = count - 1 < arg.len ? count - 1 : arg.len;
+                    count = arg.len - first;
+                    p->s = skip_ws(p->s);
+                    if (*p->s == ',') {
+                        size_t limit = 0;
+                        double value = parse_next_number_arg(p);
+                        if (p->err == NULL && to_count(p, value, &limit)) {
+                            count = limit < count ? limit : count;
+                        }
+                    }
+                }
+            }
+            if (p->err == NULL) {
+                ok = str_make(p, out, arg.text + first, count);
+            }
+        }
+        str_free(&arg);
+    }
+
+    if (ok) {
+        leave_nesting(p);
+        expect(p, ')');
+        if (p->err) {
+            str_free(out);
+            ok = false;
+        }
+    }
+    return ok;
+}
+/*----------------------------------------------------------------------------*/
+/* string_term := STRING | NAME$ | NAME$(args) | '(' string_expr ')' */
+static bool parse_string_term(Parser* p, Str* out) {
+    out->text = NULL;
+    out->len = 0;
+    p->s = skip_ws(p->s);
+
+    if (*p->s == '"') {
+        const char* text = NULL;
+        size_t len = 0;
+        return parse_string_literal(p, &text, &len) &&
+               str_make(p, out, text, len);
+    }
+
+    if (*p->s == '(') {
+        if (!expression_is_string(p->s + 1, true)) {
+            p->err = "type mismatch";  // A number in parentheses
+            return false;
+        }
+        p->s++;
+        if (!enter_nesting(p) || !parse_string_expr(p, out)) {
+            return false;
+        }
+        leave_nesting(p);
+        expect(p, ')');
+        if (p->err) {
+            str_free(out);
+            return false;
+        }
+        return true;
+    }
+
+    if (!is_alpha_or_underscore(*p->s)) {
+        p->err = "type mismatch";
+        return false;
+    }
+    char* name = NULL;
+    bool is_string = false;
+    if (!parse_name(p, &name, &is_string)) {
+        p->err = p->err ? p->err : "out of memory";
+        return false;
+    }
+    bool ok = false;
+    if (!is_string) {
+        p->err = "type mismatch";
+    } else if (*skip_ws(p->s) == '(') {
+        p->s = skip_ws(p->s);
+        ok = call_string_function(p, name, out);
+    } else {
+        StringVariable* v = find_string_variable(name);
+        if (v == NULL || v->value == NULL) {
+            static char msg[64];
+            snprintf(msg, sizeof(msg), "undefined variable '%.40s'", name);
+            p->err = msg;
+        } else {
+            ok = str_make(p, out, v->value, strlen(v->value));
+        }
+    }
+    free(name);
+    return ok;
+}
+/*----------------------------------------------------------------------------*/
+/* string_expr := string_term ('+' string_term)* */
+static bool parse_string_expr(Parser* p, Str* out) {
+    if (!parse_string_term(p, out)) {
+        return false;
+    }
+    while (true) {
+        p->s = skip_ws(p->s);
+        if (*p->s != '+') {
+            return true;
+        }
+        p->s++;
+        Str rhs;
+        if (!parse_string_term(p, &rhs)) {
+            str_free(out);
+            return false;
+        }
+        Str joined;
+        bool ok = false;
+        if (out->len + rhs.len > G2BASIC_MAX_STRING_LENGTH) {
+            p->err = "string too long";
+        } else if (str_make(p, &joined, out->text, out->len)) {
+            // str_make allocated len + 1 bytes; grow to the joined length
+            char* longer = (char*)realloc(joined.text, out->len + rhs.len + 1);
+            if (longer == NULL) {
+                p->err = "out of memory";
+                str_free(&joined);
+            } else {
+                memcpy(longer + out->len, rhs.text, rhs.len + 1);
+                joined.text = longer;
+                joined.len = out->len + rhs.len;
+                ok = true;
+            }
+        }
+        str_free(&rhs);
+        str_free(out);
+        if (!ok) {
+            return false;
+        }
+        *out = joined;
+    }
+}
+/*----------------------------------------------------------------------------*/
+/* After a complete string expression, an operator other than '+' can only be
+ * a number operator or a comparison where none is allowed: report a type
+ * mismatch instead of leaving stray text. */
+static bool string_followed_by_operator(Parser* p) {
+    const char* after = skip_ws(p->s);
+    char op = '\0';
+    size_t len = 0;
+    if (binary_operator(after, &op, &len) != 0 || *after == '^') {
+        p->err = "type mismatch";
+        return true;
+    }
+    return false;
+}
+/*----------------------------------------------------------------------------*/
+/* Compare two string expressions at p->s: a$ op b$. Returns 1 or 0. */
+static double parse_string_comparison(Parser* p) {
+    Str lhs;
+    if (!parse_string_expr(p, &lhs)) {
+        return NAN;
+    }
+    p->s = skip_ws(p->s);
+    char op = '\0';
+    size_t len = 0;
+    double result = NAN;
+    if (binary_operator(p->s, &op, &len) != PREC_RELATION) {
+        p->err = "type mismatch";
+    } else {
+        p->s += len;
+        Str rhs;
+        if (parse_string_expr(p, &rhs)) {
+            size_t common = lhs.len < rhs.len ? lhs.len : rhs.len;
+            int c = memcmp(lhs.text, rhs.text, common);
+            if (c == 0) {
+                c = lhs.len < rhs.len ? -1 : lhs.len > rhs.len ? 1 : 0;
+            }
+            bool r = op == '='   ? c == 0
+                     : op == '#' ? c != 0
+                     : op == '<' ? c < 0
+                     : op == '>' ? c > 0
+                     : op == 'l' ? c <= 0
+                                 : c >= 0;
+            result = r ? 1.0 : 0.0;
+            str_free(&rhs);
+        }
+    }
+    str_free(&lhs);
+    return result;
+}
+/*----------------------------------------------------------------------------*/
+/* Call a number function that takes strings: LEN, ASC, VAL, INSTR. name has
+ * no '$' and p->s is at '('. Returns false when name is not one of them. */
+static bool call_string_number_function(Parser* p,
+                                        const char* name,
+                                        double* result) {
+    enum { LEN, ASC, VAL, INSTR } which;
+    if (name_is(name, "LEN")) {
+        which = LEN;
+    } else if (name_is(name, "ASC")) {
+        which = ASC;
+    } else if (name_is(name, "VAL")) {
+        which = VAL;
+    } else if (name_is(name, "INSTR")) {
+        which = INSTR;
+    } else {
+        return false;
+    }
+
+    *result = NAN;
+    expect(p, '(');
+    if (p->err || !enter_nesting(p)) {
+        return true;
+    }
+    Str arg;
+    if (!parse_string_expr(p, &arg)) {
+        return true;
+    }
+    if (which == LEN) {
+        *result = (double)arg.len;
+    } else if (which == ASC) {
+        if (arg.len == 0) {
+            p->err = "invalid argument";
+        } else {
+            *result = (double)(unsigned char)arg.text[0];
+        }
+    } else if (which == VAL) {
+        // Read a number like a numeric literal; words such as "inf" or
+        // "nan", which strtod would accept, give 0
+        const char* start = skip_ws(arg.text);
+        const char* digits = start + (*start == '+' || *start == '-');
+        double value = 0.0;
+        if (isdigit((unsigned char)*digits) || *digits == '.') {
+            value = strtod(start, NULL);
+        }
+        *result = value;
+    } else {
+        p->s = skip_ws(p->s);
+        Str find;
+        expect(p, ',');
+        if (p->err == NULL && parse_string_expr(p, &find)) {
+            const char* at = strstr(arg.text, find.text);
+            *result = at == NULL ? 0.0 : (double)(at - arg.text + 1);
+            str_free(&find);
+        }
+    }
+    str_free(&arg);
+    if (p->err == NULL) {
+        leave_nesting(p);
+        expect(p, ')');
+    }
+    return true;
+}
+/*----------------------------------------------------------------------------*/
+/* NAME$ = string_expr. Takes ownership of name. Keeps the old value when
+ * evaluation or allocation fails. */
+static double assign_string(Parser* p, char* name) {
+    Str value;
+    if (!parse_string_expr(p, &value)) {
+        free(name);
+        return NAN;
+    }
+    if (string_followed_by_operator(p)) {
+        str_free(&value);
+        free(name);
+        return NAN;
+    }
+    StringVariable* v = ensure_string_variable(name);
+    free(name);
+    if (v == NULL) {
+        str_free(&value);
+        p->err = "out of memory";
+        return NAN;
+    }
+    free(v->value);
+    v->value = value.text;  // Takes the heap copy
+    return 0.0;
+}
+/*----------------------------------------------------------------------------*/
 static double parse_statement(Parser* p) {
     p->s = skip_ws(p->s);
 
@@ -1987,13 +2690,18 @@ static double parse_statement(Parser* p) {
     // Check if this looks like an assignment (variable = ...)
     const char* saved_pos = p->s;
     if (is_alpha_or_underscore(*p->s)) {
-        char* var_name = parse_identifier(p);
-        if (var_name == NULL) {
+        char* var_name = NULL;
+        bool is_string = false;
+        if (!parse_name(p, &var_name, &is_string)) {
             p->err = p->err ? p->err : "out of memory";
             return NAN;
         }
         p->s = skip_ws(p->s);
 
+        if (*p->s == '=' && is_string) {
+            p->s++;
+            return assign_string(p, var_name);
+        }
         if (*p->s == '=') {
             p->s++;  // consume '='
 

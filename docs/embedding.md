@@ -209,6 +209,13 @@ registers `millis()` to read its uptime clock.
 - **Blocking.** `RUN` and `INPUT` do not return until the program ends or the
   host's reader returns. A program that loops forever, such as `10 GOTO 10`,
   stops only through the break check; without one it never returns.
+- **Strings.** String variables and intermediate values live on the heap, at
+  most `G2BASIC_MAX_STRING_LENGTH` bytes each (255 by default; define it when
+  compiling `g2basic.c`). While an expression runs, each pending string
+  operand (the left side of `+` or of a comparison, or a string argument of
+  `LEFT$`, `MID$`, and the like) holds up to that many bytes, so a deeply
+  nested string expression can hold roughly `G2BASIC_MAX_NESTING` times
+  256 to 512 bytes of heap at once.
 - **Statement buffer.** Each statement is copied into a heap buffer before it
   runs. The buffer grows to the longest statement and is freed by
   `g2basic_init()`. If it cannot grow, the statement fails with

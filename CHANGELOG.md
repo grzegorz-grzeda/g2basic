@@ -5,6 +5,24 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.6.0] - 2026-12-16
+
+### Added
+- String variables (`A$`), string expressions joined with `+`, and string
+  comparisons, which give 1 or 0. Strings hold up to 255 bytes
+  (`G2BASIC_MAX_STRING_LENGTH`).
+- String functions `LEN`, `LEFT$`, `RIGHT$`, `MID$`, `INSTR`, `ASC`, `CHR$`,
+  `VAL`, and `STR$`, with case-insensitive names.
+- `PRINT` prints any string expression, and `INPUT` reads string variables;
+  a quoted value may contain commas.
+
+### Changed
+- **Breaking:** `LEN`, `ASC`, `VAL`, and `INSTR` are built-in, so
+  `g2basic_register_function()` rejects these names in any letter case, and a
+  call such as `LEN(x)` no longer reaches a custom function.
+- Using a string where a number is needed fails with `type mismatch` instead
+  of `expected number`.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

@@ -69,6 +69,7 @@ per program.
 | State | Structure | Notes |
 | --- | --- | --- |
 | Variables | Singly linked list of name and `double` | New names are inserted at the head. NaN marks "undefined". |
+| String variables | Singly linked list of name (with `$`) and heap text | A `NULL` value marks "undefined"; `INPUT` creates such nodes before assigning. |
 | Functions | Singly linked list of name, argument count, and C pointer | Duplicate names are rejected. |
 | Program | Singly linked list sorted by line number | Each line holds a heap copy of its text. |
 | FOR stack | Linked list of variable, bounds, step, and `FOR` position | Pushed by `FOR`, popped when `NEXT` finishes the loop. |

@@ -362,7 +362,7 @@ static void test_values_and_expressions(void) {
            "x = \"text\"\nx = 1 2\nPRINT 1 2\n= 3",
            "Error: division by zero\nError: division by zero\n"
            "Error: undefined variable 'nope'\nError: expected ')'\n"
-           "Error: expected number\nError: expected number\n"
+           "Error: expected number\nError: type mismatch\n"
            "Error: Unexpected characters at end\n"
            "1Error: expected ',' or ';' in PRINT\nError: expected number\n");
 }
@@ -630,6 +630,143 @@ static void test_operators(void) {
            "1\nError: expected number\nError: reserved word 'ELSE'\n");
 }
 /*----------------------------------------------------------------------------*/
+static void test_strings(void) {
+    script("string variables and concatenation",
+           "A$ = \"Hello\"\nB$ = A$ + \", \" + \"world\"\nPRINT B$\n"
+           "a$ = \"lower\"\nPRINT a$; A$\nA = 5\nPRINT A; A$\n"
+           "E$ = \"\"\nPRINT \"[\"; E$; \"]\"\nPRINT (A$ + \"!\")\n"
+           "A$ = A$ + A$: PRINT A$",
+           "Hello, world\nlowerHello\n5Hello\n[]\nHello!\nHelloHello\n");
+
+    script(
+        "string comparisons",
+        "A$ = \"abc\"\nPRINT A$ = \"abc\", A$ <> \"abc\", \"abc\" < \"abd\", "
+        "\"b\" > \"abc\", \"ab\" < \"abc\", \"\" < \"a\", \"a\" <= \"a\", "
+        "\"a\" >= \"b\"\n"
+        "IF A$ = \"abc\" AND 1 THEN PRINT \"yes\"\n"
+        "IF NOT A$ = \"x\" THEN PRINT \"not x\"\n"
+        "X = A$ + \"d\" = \"abcd\"\nPRINT X\n"
+        "PRINT (A$ = \"abc\") + 1, (\"a\" + \"b\" = \"ab\")\n"
+        "IF A$ = \"x\" THEN PRINT 1 ELSE PRINT \"else\"\n"
+        "PRINT \"B\" < \"a\"",
+        "1 0 1 1 1 1 1 0\nyes\nnot x\n1\n2 1\nelse\n1\n");
+
+    script(
+        "string functions",
+        "S$ = \"BASIC\"\nPRINT LEN(S$), LEN(\"\"), ASC(S$), ASC(\"a\")\n"
+        "PRINT LEFT$(S$, 2); \"|\"; RIGHT$(S$, 3); \"|\"; MID$(S$, 2, 3); "
+        "\"|\"; MID$(S$, 3)\n"
+        "PRINT LEFT$(S$, 0); \"|\"; LEFT$(S$, 99); \"|\"; RIGHT$(S$, 9); "
+        "\"|\"; MID$(S$, 9); \"|\"; MID$(S$, 1, 0); \"|\"; MID$(S$, 2.9, 1.9)\n"
+        "PRINT CHR$(65) + CHR$(98), STR$(1 / 4), STR$(-3), STR$(1e20)\n"
+        "PRINT VAL(\"12.5abc\"), VAL(\"abc\"), VAL(\" -3\"), VAL(\"nan\"), "
+        "VAL(STR$(42)) + 1\n"
+        "PRINT INSTR(S$, \"SIC\"), INSTR(S$, \"x\"), INSTR(S$, \"\")\n"
+        "print len(S$), left$(\"abc\", 1), Mid$(\"abc\", 2)\n"
+        "PRINT LEN(LEFT$(S$ + S$, 7))",
+        "5 0 66 97\nBA|SIC|ASI|SIC\n|BASIC|BASIC|||A\n"
+        "Ab 0.25 -3 1e+20\n12.5 0 -3 0 43\n3 0 1\n5 a bc\n7\n");
+
+    script(
+        "string errors",
+        "PRINT LEN(5)\nA$ = 5\nA = \"x\"\nPRINT \"a\" + 1\nPRINT 1 + \"a\"\n"
+        "PRINT \"a\" AND 1\nPRINT CHR$(0)\nPRINT CHR$(256)\nPRINT ASC(\"\")\n"
+        "PRINT LEFT$(\"a\", -1)\nPRINT MID$(\"abc\", 0)\nPRINT NOPE$\n"
+        "PRINT FOO$(1)\nFOR A$ = 1 TO 2\nNEXT A$\nPRINT LEFT$(\"a\")\n"
+        "PRINT LEN(\"a\", 1)\nPRINT 1 + A$ = \"x\"\nX$ = \"a\" \"b\"\n"
+        "PRINT \"a\" * 2",
+        "Error: type mismatch\nError: type mismatch\nError: type mismatch\n"
+        "Error: type mismatch\nError: type mismatch\nError: type mismatch\n"
+        "Error: invalid argument\nError: invalid argument\n"
+        "Error: invalid argument\nError: invalid argument\n"
+        "Error: invalid argument\nError: undefined variable 'NOPE$'\n"
+        "Error: unknown function 'FOO$'\nError: type mismatch\n"
+        "Error: type mismatch\nError: expected ','\nError: expected ')'\n"
+        "Error: type mismatch\nError: Unexpected characters at end\n"
+        "Error: type mismatch\n");
+
+    reset();
+    static char long_line[300];
+    snprintf(long_line, sizeof(long_line), "A$ = \"%0*d\"",
+             G2BASIC_MAX_STRING_LENGTH, 0);
+    check_int("longest string", 0, feed(long_line, NULL));
+    feed_script("PRINT LEN(A$)\nB$ = A$ + \"x\"\nPRINT LEN(A$ + \"\")");
+    char expected[64];
+    snprintf(expected, sizeof(expected), "%d\nError: string too long\n%d\n",
+             G2BASIC_MAX_STRING_LENGTH, G2BASIC_MAX_STRING_LENGTH);
+    check_output("string length limit", expected);
+
+    script("failed string assignment keeps the old value",
+           "A$ = \"old\"\nA$ = \"new\" + NOPE$\nPRINT A$",
+           "Error: undefined variable 'NOPE$'\nold\n");
+
+    script("string variables in programs and IF",
+           "10 N$ = \"\"\n20 FOR I = 1 TO 3\n30 N$ = N$ + CHR$(64 + I)\n"
+           "40 NEXT I\n50 IF LEN(N$) = 3 THEN PRINT N$ ELSE PRINT \"?\"\nRUN",
+           "ABC\n");
+
+    static const char* const answers[] = {
+        "Ann, 42", "  Bob  ", "\"a, b\", 1", "\"open", "x,y", "\"x,y\"", NULL};
+    reset();
+    input_lines = answers;
+    feed_script(
+        "INPUT \"Name, age\"; N$, AGE: PRINT N$; \"/\"; AGE\n"
+        "INPUT S$: PRINT \"[\"; S$; \"]\"\n"
+        "INPUT Q$, Z: PRINT \"[\"; Q$; \"]\"; Z\nINPUT T$: PRINT T$");
+    check_output("INPUT strings",
+                 "Name, age? Ann/42\n? [Bob]\n? [a, b]1\n"
+                 "? ?Redo from start\n? ?Redo from start\n? x,y\n");
+
+    reset();
+    check_int("LEN is a built-in", -1,
+              g2basic_register_function("len", 1, fn_sum));
+    check_int("Instr is a built-in", -1,
+              g2basic_register_function("Instr", 1, fn_sum));
+    feed_script("LEN = 3\nPRINT LEN, LEN(\"ab\")");
+    check_output("a number variable may be called LEN", "3 2\n");
+}
+/*----------------------------------------------------------------------------*/
+static int counted_calls = 0;
+
+static double fn_counted(double args[], int count) {
+    (void)count;
+    counted_calls++;
+    return args[0];
+}
+
+/* Nests 7 levels: parentheses, LEFT$ arguments, and comparisons. */
+static const char deep_left[] =
+    "X = (LEFT$(\"a\", (LEFT$(\"a\", (LEFT$(\"a\", f(1)) = \"a\")) = "
+    "\"a\")) = \"a\")";
+
+static void test_strings_evaluate_once(void) {
+    reset();
+    g2basic_register_function("f", 1, fn_counted);
+    static const char* const lines[] = {
+        "PRINT LEFT$(\"a\", f(1)) = \"a\"",
+        "PRINT (LEFT$(\"a\", f(1)) = \"a\")",
+        G2BASIC_MAX_NESTING >= 8 ? deep_left : "X = f(1)",
+        "PRINT LEFT$(\"abc\", f(2)); MID$(\"abc\", f(2), f(1))",
+        "IF NOT (LEFT$(\"a\", f(1)) + \"b\" = \"x\") THEN A$ = "
+        "LEFT$(\"q\", f(1))",
+        NULL};
+    static const int expected_calls[] = {1, 1, 1, 3, 2};
+    for (int i = 0; lines[i] != NULL; i++) {
+        counted_calls = 0;
+        feed(lines[i], NULL);
+        check_int(lines[i], expected_calls[i], counted_calls);
+    }
+    check_output("results of the evaluate-once lines", "1\n1\nabb\n");
+
+    script("type errors around strings",
+           "PRINT (\"a\"\nPRINT (\"a\" + (\"b\" = \"b\"))\nA$ = \"x\" - 1\n"
+           "A$ = \"x\" * 2\nA$ = \"b\" = \"c\"\nA$ = \"x\" AND 1\nA$ = (1)\n"
+           "PRINT VAL(\"inf\"), VAL(\" nan\"), VAL(\"-.5x\"), VAL(\"+2\")",
+           "Error: expected ')'\nError: type mismatch\nError: type mismatch\n"
+           "Error: type mismatch\nError: type mismatch\nError: type mismatch\n"
+           "Error: type mismatch\n0 0 -0.5 2\n");
+}
+/*----------------------------------------------------------------------------*/
 static void test_goto_gosub(void) {
     script(
         "GOTO and GOSUB errors",
@@ -852,15 +989,16 @@ static void test_nesting_limit(void) {
 static void test_allocation_failures(void) {
     static const char* const scenario[] = {
         "10 FOR i = 1 TO 2: GOSUB 100: NEXT i",
-        "20 INPUT \"v\"; value, other",
-        "30 PRINT \"sum\"; value + other + total",
+        "20 INPUT \"v\"; value, other, word$",
+        "30 PRINT \"sum\"; value + other + total; LEFT$(word$ + \"!\", 9)",
+        "40 s$ = word$ + MID$(word$, 2): IF s$ <> \"\" THEN t$ = s$",
         "100 total = total + i: RETURN",
         "total = 0",
         "RUN",
         "a_rather_long_variable_name_for_allocation = 1",
         "PRINT a_rather_long_variable_name_for_allocation; max(4, 2)",
         NULL};
-    static const char* const answers[] = {"1, 2", NULL};
+    static const char* const answers[] = {"1, 2, xyz", NULL};
 
     long needed = -1;
     for (long fail_at = 0; fail_at < 1000; fail_at++) {
@@ -1033,6 +1171,8 @@ int main(void) {
     test_statements_and_lines();
     test_if();
     test_operators();
+    test_strings();
+    test_strings_evaluate_once();
     test_goto_gosub();
     test_for_next();
     test_input();

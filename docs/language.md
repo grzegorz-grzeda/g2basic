@@ -33,10 +33,13 @@ calculation.
 
 ## Values and names
 
-- **Numbers only.** Every value is a C `double`. String literals in double
-  quotes exist only in `PRINT` and as the `INPUT` prompt; there are no string
-  variables, string expressions, or arrays. A string has no escape sequences
-  and cannot contain `"`.
+- **Two types.** A number is a C `double`. A string is up to 255 bytes of
+  text; see [strings](#strings). A name ending in `$`, such as `A$`, holds a
+  string, and every other name holds a number: `A` and `A$` are different
+  variables. Using one type where the other is needed is the error
+  `type mismatch`.
+- **String literals** are written in double quotes: `"Hello"`. They have no
+  escape sequences and cannot contain `"`; use `CHR$(34)` for a quote.
 - **Numeric literals** follow C `strtod`: `12`, `3.5`, `.5`, `1e3`, `1e-2`.
   Hexadecimal such as `0x1F` is also accepted.
 - **Identifiers** start with a letter or underscore, followed by letters,
@@ -105,10 +108,11 @@ checks the argument count. See [built-in functions](#built-in-functions).
 
 | Statement | Behavior |
 | --- | --- |
-| `name = expr` | Assigns a variable (there is no `LET`). |
+| `name = expr` | Assigns a number variable (there is no `LET`). |
+| `name$ = string` | Assigns a string variable. |
 | `expr` | Evaluates an expression. |
-| `PRINT item, ...` | Prints numbers and string literals; see [printing](#printing). |
-| `INPUT ["prompt";] v, ...` | Reads numbers typed by the user into variables; see [input](#input). |
+| `PRINT item, ...` | Prints numbers and strings; see [printing](#printing). |
+| `INPUT ["prompt";] v, ...` | Reads numbers and strings typed by the user into variables; see [input](#input). |
 | `REM text` | Comment. Everything after `REM` to the end of the line is ignored, including `:`. |
 | `GOTO n` | Continues at line `n`. |
 | `GOSUB n` | Saves the next line as the return point and continues at line `n`. |
@@ -149,8 +153,8 @@ the line belongs to `ELSE`.
 
 ### Printing
 
-`PRINT` takes numbers (any expression) and string literals, separated by `,` or
-`;`. A comma prints one space; a semicolon prints nothing. `PRINT` ends with a
+`PRINT` takes number and string expressions, separated by `,` or `;`. A
+comma prints one space; a semicolon prints nothing. `PRINT` ends with a
 newline unless the statement ends with a separator, which keeps the cursor on
 the same line for the next `PRINT` or `INPUT`:
 
@@ -211,12 +215,61 @@ on it to the listed variables, in order:
 30 INPUT Z                  : REM prints "? "
 ```
 
-The user types the numbers separated by commas. Numbers follow the same rules
-as numeric literals; NaN is rejected. With too few, too many, or invalid
+The user types the values separated by commas. Numbers follow the same rules
+as numeric literals; NaN is rejected. A string variable (`INPUT N$`) takes the
+text up to the next comma, without leading and trailing spaces; put it in
+double quotes to keep spaces or include commas: `"Smith, John"`. A string
+value longer than 255 bytes also makes `INPUT` ask again; that can only happen
+when the host's line buffer is larger than the default. With too few, too many, or invalid
 values, `INPUT` prints `?Redo from start` and asks again. At most 8 variables
 fit in one `INPUT`, and a typed line can be up to 127 characters by default.
 `INPUT` works only when the host provides a line reader; see
 [embedding](embedding.md#input-and-break).
+
+## Strings
+
+String expressions are built from literals, string variables, string
+functions, and `+`, which joins two strings:
+
+```basic
+10 NAME$ = "World"
+20 GREETING$ = "Hello, " + NAME$ + "!"
+30 PRINT GREETING$; " has"; LEN(GREETING$); " characters"
+```
+
+- A string is at most 255 bytes (`G2BASIC_MAX_STRING_LENGTH` when the library
+  is compiled). Building a longer one is the error `string too long`. A
+  literal printed on its own by `PRINT` is not limited.
+- A string variable that was never assigned is `undefined variable 'A$'`, like
+  a number variable. The empty string `""` is a value like any other.
+- Comparisons work on strings and give a number: `A$ = "yes"`, `A$ <> B$`,
+  `A$ < B$`. Strings compare byte by byte, so `"B" < "a"` and `"ab" < "abc"`.
+  Both sides must be strings.
+- Characters are bytes. `LEN`, `MID$`, and the other functions count bytes, so
+  a UTF-8 character outside ASCII counts as two or more.
+- Whether an expression is a string or a number is decided from its text
+  before it runs: a string literal or a `$` name first, and no comparison,
+  `AND`, `OR`, or `NOT` at its level. `("a" = B$) + 1` is therefore a number,
+  and every part of an expression, custom function calls included, is
+  evaluated exactly once.
+
+| Function | Result |
+| --- | --- |
+| `LEN(s$)` | Length in bytes |
+| `LEFT$(s$, n)` | First `n` bytes (all of `s$` if it is shorter) |
+| `RIGHT$(s$, n)` | Last `n` bytes |
+| `MID$(s$, start[, n])` | `n` bytes from position `start`, counted from 1; to the end without `n`. Past the end gives `""` |
+| `INSTR(s$, find$)` | Position of the first `find$` in `s$`, counted from 1, or 0 |
+| `ASC(s$)` | Code of the first byte, 0 to 255 |
+| `CHR$(n)` | One byte with code `n`, from 1 to 255 |
+| `VAL(s$)` | The number at the start of `s$`, after optional spaces and a sign, read like a numeric literal; 0 if there is none, also for words such as `inf` |
+| `STR$(x)` | `x` formatted like `PRINT` does by default, without spaces |
+
+String function names are case-insensitive (`left$` works). Counts and
+positions are truncated toward zero to whole numbers, so `LEFT$(s$, 0.9)` is
+`""`; a count below 0 or NaN, a start below 1, `CHR$` outside 1 to 255, and `ASC("")` are the error
+`invalid argument`. A number variable may be called `LEN`, but `LEN`, `ASC`,
+`VAL`, and `INSTR` cannot be registered as custom functions.
 
 ## Commands
 
@@ -253,7 +306,7 @@ the limits described in [development](development.md#approximate-math).
 
 ## Not supported
 
-String variables and string expressions, `LET`, arrays (`DIM`),
+`LET`, arrays (`DIM`),
 `ON ... GOTO`, `STOP`/`CONT`, `'` comments, and saving or loading programs.
 
 ## Error messages
@@ -272,6 +325,9 @@ printed as `Error in line N: message`.
 | `input interrupted` | The host's line reader failed, for example on Ctrl-C or end of input. |
 | `reserved word 'AND'` | `AND`, `OR`, `NOT`, `MOD`, or `ELSE` used as a name. |
 | `fractional powers need pow()` | `^` with a non-integer exponent when no `pow` function is registered. |
+| `type mismatch` | A string where a number is needed, or the other way round. |
+| `string too long` | A string longer than 255 bytes. |
+| `invalid argument` | A string function got a count, position, or code outside its range. |
 | `out of memory` | Storing a line, creating a variable, or running a statement needed memory that was not available. |
 | `line N not found` | `GOTO`, `GOSUB`, `THEN`, or `RETURN` targets a missing line. |
 | `undefined variable 'name'` | The variable was never assigned, or holds NaN. |

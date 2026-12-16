@@ -134,9 +134,12 @@ void g2basic_set_break_check(int (*should_break)(void));
  *
  * @retval 0  The function is registered.
  * @retval -1 @p name or @p func_ptr is `NULL`, the name is not a valid
- *            identifier or is already registered (built-in functions
- *            included), @p arg_count is outside -1 to 8, or memory allocation
- *            failed. An existing function is never replaced.
+ *            identifier, is already registered (built-in functions
+ *            included), is a reserved word (`AND`, `OR`, `NOT`, `MOD`,
+ *            `ELSE`), or is the name of a built-in string function (`LEN`,
+ *            `ASC`, `VAL`, `INSTR`) in any letter case; @p arg_count is
+ *            outside -1 to 8; or memory allocation failed. An existing
+ *            function is never replaced.
  *
  * @code
  * static double square(double args[], int count) {
