@@ -767,6 +767,84 @@ static void test_strings_evaluate_once(void) {
            "Error: type mismatch\n0 0 -0.5 2\n");
 }
 /*----------------------------------------------------------------------------*/
+static void test_arrays(void) {
+    script("number arrays",
+           "DIM A(5)\nPRINT A(0), A(5)\nA(2) = 7: A(5) = A(2) * 2\n"
+           "PRINT A(2); A(5)\nFOR I = 0 TO 5: A(I) = I * I: NEXT I\n"
+           "PRINT A(3), A(1 + 1), A(2.9)\nA (1) = 9\nPRINT A (1)\n"
+           "A = 4\nPRINT A, A(A)",
+           "0 0\n714\n9 4 4\n9\n4 16\n");
+
+    script("several dimensions and DIM lists",
+           "DIM M(2, 3), C(1, 1, 1), B$(2)\nM(2, 3) = 23: M(1, 0) = 10\n"
+           "PRINT M(2, 3); \" \"; M(1, 0); \" \"; M(0, 3)\n"
+           "C(1, 1, 1) = 111: C(1, 0, 1) = 101\nPRINT C(1, 1, 1), C(1, 0, 1)\n"
+           "B$(1) = \"one\": B$(2) = B$(1) + \"!\"\n"
+           "PRINT \"[\"; B$(0); \"]\"; B$(2); LEN(B$(1))",
+           "23 10 0\n111 101\n[]one!3\n");
+
+    script("arrays in programs",
+           "10 DIM F(10)\n20 F(0) = 0: F(1) = 1\n"
+           "30 FOR I = 2 TO 10: F(I) = F(I - 1) + F(I - 2): NEXT I\n"
+           "40 PRINT F(10)\nRUN\nRUN",
+           "55\n55\n");
+
+    script("DIM again replaces the array",
+           "DIM A(3)\nA(3) = 5\nDIM A(1)\nPRINT A(0)\nPRINT A(3)\n"
+           "DIM S$(1): S$(1) = \"x\": DIM S$(2): PRINT \"[\"; S$(1); \"]\"",
+           "0\nError: subscript out of range\n[]\n");
+
+    script("array errors",
+           "PRINT Z(1)\nZ(1) = 2\nDIM A(2)\nPRINT A(3)\nPRINT A(-1)\n"
+           "PRINT A(1, 1)\nDIM T(1, 1, 1, 1)\nDIM B(2000000)\n"
+           "DIM C(1000, 1000, 1000)\nDIM\nDIM 5\nDIM X\nDIM min(3)\n"
+           "DIM LEFT$(2)\nA$(1) = \"x\"\nDIM D$(1)\nD$(1) = 5\nD(1) = 1\n"
+           "PRINT A(nope)\nA(1) = \"x\"\nPRINT A(0/0)",
+           "Error: unknown function 'Z'\n"
+           "Error: array 'Z' not dimensioned\n"
+           "Error: subscript out of range\nError: subscript out of range\n"
+           "Error: wrong number of subscripts\nError: too many subscripts\n"
+           "Error: array too large\nError: array too large\n"
+           "Error: expected array name after DIM\n"
+           "Error: expected array name after DIM\nError: expected '('\n"
+           "Error: 'min' is a function\nError: 'LEFT$' is a function\n"
+           "Error: array 'A$' not dimensioned\nError: type mismatch\n"
+           "Error: array 'D' not dimensioned\n"
+           "Error: undefined variable 'nope'\nError: type mismatch\n"
+           "Error: division by zero\n");
+
+    reset();
+    g2basic_register_function("f", 1, fn_counted);
+    feed_script("DIM A(3)");
+    counted_calls = 0;
+    feed_script("A(f(1)) = f(2)\nPRINT A(f(1))");
+    check_int("subscripts are evaluated once", 3, counted_calls);
+    check_output("element assigned through function calls", "2\n");
+
+    static const char* const answers[] = {"4, x y", NULL};
+    reset();
+    input_lines = answers;
+    feed_script(
+        "DIM N(2), S$(2)\nINPUT N(1), S$(2)\nPRINT N(1); S$(2)\n"
+        "INPUT N(3)");
+    check_output("INPUT into array elements",
+                 "? 4x y\nError: subscript out of range\n");
+    check_int("bad subscript reads no input", 1, input_calls);
+
+    reset();
+    feed_script("DIM g(2): g(1) = 5");
+    check_int("a function cannot hide an array", -1,
+              g2basic_register_function("g", 1, fn_counted));
+    feed_script("PRINT g(1)\nDIM h(-1)");
+    check_output("array kept, negative bound refused",
+                 "5\nError: subscript out of range\n");
+
+    script("names of arrays, variables, and functions",
+           "DIM X(2)\nX = 1: X$ = \"s\": X(1) = 2\nPRINT X; X$; X(1)\n"
+           "DIM dim_ok(1)\ndim_ok(1) = 3: PRINT dim_ok(1)",
+           "1s2\n3\n");
+}
+/*----------------------------------------------------------------------------*/
 static void test_goto_gosub(void) {
     script(
         "GOTO and GOSUB errors",
@@ -992,6 +1070,7 @@ static void test_allocation_failures(void) {
         "20 INPUT \"v\"; value, other, word$",
         "30 PRINT \"sum\"; value + other + total; LEFT$(word$ + \"!\", 9)",
         "40 s$ = word$ + MID$(word$, 2): IF s$ <> \"\" THEN t$ = s$",
+        "50 DIM q$(2), r(1, 3): q$(1) = s$: r(1, 2) = LEN(q$(1)): DIM q$(3)",
         "100 total = total + i: RETURN",
         "total = 0",
         "RUN",
@@ -1173,6 +1252,7 @@ int main(void) {
     test_operators();
     test_strings();
     test_strings_evaluate_once();
+    test_arrays();
     test_goto_gosub();
     test_for_next();
     test_input();

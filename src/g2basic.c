@@ -41,6 +41,7 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,6 +69,15 @@
  * -DG2BASIC_MAX_STRING_LENGTH. */
 #ifndef G2BASIC_MAX_STRING_LENGTH
 #define G2BASIC_MAX_STRING_LENGTH 255
+#endif
+
+/** @brief Maximum number of subscripts of an array */
+#define MAX_ARRAY_DIMS 3
+/* Most elements one array may have. DIM fails with "array too large" above
+ * it, before allocating; on a microcontroller, memory usually runs out much
+ * earlier. Override with -DG2BASIC_MAX_ARRAY_ELEMENTS. */
+#ifndef G2BASIC_MAX_ARRAY_ELEMENTS
+#define G2BASIC_MAX_ARRAY_ELEMENTS 1000000
 #endif
 
 /** @brief Maximum number of variables one INPUT statement can read */
@@ -105,6 +115,8 @@
 #define G2BASIC_KEYWORD_END "END"
 /** @brief INPUT statement keyword for reading numbers from the host */
 #define G2BASIC_KEYWORD_INPUT "INPUT"
+/** @brief DIM statement keyword for creating arrays */
+#define G2BASIC_KEYWORD_DIM "DIM"
 /** @brief ELSE keyword for the alternative branch of IF */
 #define G2BASIC_KEYWORD_ELSE "ELSE"
 /** @brief REM statement keyword for comments */
@@ -144,6 +156,19 @@ typedef struct StringVariable {
     char* value;                 /**< Heap copy of the value, or NULL */
     struct StringVariable* next; /**< Next string variable */
 } StringVariable;
+/*----------------------------------------------------------------------------*/
+/**
+ * @brief Array created by DIM: number or string elements, indexed from 0
+ */
+typedef struct Array {
+    char* name;                    /**< Name, with '$' for a string array */
+    int dims;                      /**< Number of subscripts, 1 to 3 */
+    size_t bounds[MAX_ARRAY_DIMS]; /**< Highest index in each dimension */
+    size_t count;                  /**< Number of elements */
+    double* numbers;               /**< Elements of a number array */
+    char** strings;     /**< Elements of a string array; NULL is "" */
+    struct Array* next; /**< Next array */
+} Array;
 
 /*----------------------------------------------------------------------------*/
 
@@ -252,6 +277,7 @@ typedef struct GosubStackEntry {
 
 static Variable* variables_head = NULL; /**< Head of variables linked list */
 static StringVariable* string_variables_head = NULL; /**< String variables */
+static Array* arrays_head = NULL;                    /**< Arrays from DIM */
 static Function* functions_head = NULL; /**< Head of functions linked list */
 static ProgramLine* program_head =
     NULL;                         /**< Head of program lines linked list */
@@ -320,6 +346,13 @@ static void str_free(Str* str);
 static bool operand_is_string(const char* s);
 static bool expression_is_string(const char* s, bool group);
 static bool string_followed_by_operator(Parser* p);
+static double read_number_element(Parser* p, const char* name);
+static bool is_builtin_name(const char* name);
+static bool read_string_element(Parser* p, const char* name, Str* out);
+static bool parse_element(Parser* p,
+                          const char* name,
+                          Array** array,
+                          size_t* offset);
 static bool parse_string_expr(Parser* p, Str* out);
 static bool parse_name(Parser* p, char** name, bool* is_string);
 static bool call_string_number_function(Parser* p,
@@ -348,14 +381,18 @@ typedef struct Keyword {
 } Keyword;
 /*----------------------------------------------------------------------------*/
 /* Forward declarations (grammar):
-   statement := assignment | print_stmt | goto_stmt | if_stmt | for_stmt |
-   next_stmt | gosub_stmt | return_stmt | expr
-   assignment := VARIABLE '=' expr
+   statement := assignment | print_stmt | input_stmt | rem_stmt | dim_stmt |
+   goto_stmt | gosub_stmt | return_stmt | if_stmt | for_stmt | next_stmt |
+   end_stmt | expr
    line := statement (':' statement)*   (':' inside a string does not split)
    print_stmt := 'PRINT' [print_item ((',' | ';') print_item)* [',' | ';']]
    print_item := STRING | expr
-   input_stmt := 'INPUT' [STRING (';' | ',')] VARIABLE (',' VARIABLE)*
+   input_stmt := 'INPUT' [STRING (';' | ',')] target (',' target)*
+   target := NAME ['(' subscripts ')'] | NAME$ ['(' subscripts ')']
    rem_stmt := 'REM' any text up to the end of the line
+   dim_stmt := 'DIM' NAME '(' expr (',' expr)* ')' (',' NAME '(' ... ')')*
+   assignment := NAME ['(' subscripts ')'] '=' expr
+               | NAME$ ['(' subscripts ')'] '=' string_expr
    goto_stmt := 'GOTO' NUMBER
    gosub_stmt := 'GOSUB' NUMBER
    return_stmt := 'RETURN'
@@ -371,7 +408,8 @@ typedef struct Keyword {
    term := unary (('*'|'/'|'MOD') unary)*
    unary := ('+'|'-') unary | power
    power := primary ['^' unary]
-   primary := NUMBER | VARIABLE | function_call | '(' expr ')'
+   primary := NUMBER | VARIABLE | VARIABLE '(' subscripts ')' |
+              function_call | '(' expr ')'
              | 'NOT' binary | string_expr relop string_expr
    string_expr := string_term ('+' string_term)*
    string_term := STRING | NAME$ | NAME$ '(' args ')' | '(' string_expr ')'
@@ -409,6 +447,8 @@ static double parse_input_statement(Parser* p);
 /*----------------------------------------------------------------------------*/
 static double parse_rem_statement(Parser* p);
 /*----------------------------------------------------------------------------*/
+static double parse_dim_statement(Parser* p);
+/*----------------------------------------------------------------------------*/
 static const Keyword keywords[] = {
     {G2BASIC_KEYWORD_PRINT, parse_print_statement},
     {G2BASIC_KEYWORD_GOTO, parse_goto_statement},
@@ -420,6 +460,7 @@ static const Keyword keywords[] = {
     {G2BASIC_KEYWORD_END, parse_end_statement},
     {G2BASIC_KEYWORD_INPUT, parse_input_statement},
     {G2BASIC_KEYWORD_REM, parse_rem_statement},
+    {G2BASIC_KEYWORD_DIM, parse_dim_statement},
     {NULL, NULL}  // Sentinel
 };
 /*----------------------------------------------------------------------------*/
@@ -594,6 +635,27 @@ static bool set_variable(const char* name, double value) {
  * @note This function is called during interpreter initialization and cleanup
  * @note All variable values are lost when this function is called
  */
+static void free_array(Array* array) {
+    if (array->strings != NULL) {
+        for (size_t i = 0; i < array->count; i++) {
+            free(array->strings[i]);
+        }
+    }
+    free(array->strings);
+    free(array->numbers);
+    free(array->name);
+    free(array);
+}
+/*----------------------------------------------------------------------------*/
+static Array* find_array(const char* name) {
+    for (Array* a = arrays_head; a != NULL; a = a->next) {
+        if (strcmp(a->name, name) == 0) {
+            return a;
+        }
+    }
+    return NULL;
+}
+/*----------------------------------------------------------------------------*/
 static void clear_all_variables(void) {
     Variable* current = variables_head;
     while (current != NULL) {
@@ -613,6 +675,14 @@ static void clear_all_variables(void) {
         free(to_delete);
     }
     string_variables_head = NULL;
+
+    Array* array = arrays_head;
+    while (array != NULL) {
+        Array* to_delete = array;
+        array = array->next;
+        free_array(to_delete);
+    }
+    arrays_head = NULL;
 }
 /*----------------------------------------------------------------------------*/
 static StringVariable* find_string_variable(const char* name) {
@@ -823,8 +893,8 @@ int g2basic_register_function(const char* name,
             return -1;
         }
     }
-    if (find_function(name) != NULL) {
-        return -1;
+    if (find_function(name) != NULL || find_array(name) != NULL) {
+        return -1;  // A function would hide the array of the same name
     }
 
     Function* new_func = (Function*)calloc(1, sizeof(Function));
@@ -1614,20 +1684,27 @@ static bool parse_input_fields(const char* line,
  * assigns none of the variables. */
 static bool store_input(char* names[],
                         const bool is_string[],
+                        Array* arrays[],
+                        const size_t offsets[],
                         const InputField fields[],
                         int count) {
     char* copies[MAX_INPUT_VARS] = {NULL};
     StringVariable* targets[MAX_INPUT_VARS] = {NULL};
     bool ok = true;
     for (int i = 0; i < count && ok; i++) {
+        if (arrays[i] != NULL && !is_string[i]) {
+            continue;  // Array elements exist already
+        }
         if (!is_string[i]) {
             // Create a missing number variable as undefined (NaN)
             ok = !isnan(get_variable(names[i])) || set_variable(names[i], NAN);
             continue;
         }
         copies[i] = (char*)calloc(fields[i].len + 1, sizeof(char));
-        targets[i] = ensure_string_variable(names[i]);
-        ok = copies[i] != NULL && targets[i] != NULL;
+        if (arrays[i] == NULL) {
+            targets[i] = ensure_string_variable(names[i]);
+        }
+        ok = copies[i] != NULL && (arrays[i] != NULL || targets[i] != NULL);
         if (copies[i] != NULL) {
             memcpy(copies[i], fields[i].text, fields[i].len);
         }
@@ -1635,9 +1712,14 @@ static bool store_input(char* names[],
     for (int i = 0; i < count; i++) {
         if (!ok) {
             free(copies[i]);
+        } else if (is_string[i] && arrays[i] != NULL) {
+            free(arrays[i]->strings[offsets[i]]);
+            arrays[i]->strings[offsets[i]] = copies[i];
         } else if (is_string[i]) {
             free(targets[i]->value);
             targets[i]->value = copies[i];
+        } else if (arrays[i] != NULL) {
+            arrays[i]->numbers[offsets[i]] = fields[i].number;
         } else {
             (void)set_variable(names[i], fields[i].number);  // Exists
         }
@@ -1648,6 +1730,8 @@ static bool store_input(char* names[],
 static double parse_input_statement(Parser* p) {
     char* names[MAX_INPUT_VARS];
     bool is_string[MAX_INPUT_VARS];
+    Array* arrays[MAX_INPUT_VARS];
+    size_t offsets[MAX_INPUT_VARS];
     InputField fields[MAX_INPUT_VARS];
     char buffer[G2BASIC_INPUT_BUFFER_SIZE];
     const char* prompt = NULL;
@@ -1688,7 +1772,16 @@ static double parse_input_statement(Parser* p) {
             p->err = p->err ? p->err : "out of memory";
             break;
         }
+        arrays[count] = NULL;
+        offsets[count] = 0;
         count++;
+        if (*skip_ws(p->s) == '(') {  // An array element
+            p->s = skip_ws(p->s);
+            if (!parse_element(p, names[count - 1], &arrays[count - 1],
+                               &offsets[count - 1])) {
+                break;
+            }
+        }
         p->s = skip_ws(p->s);
         if (*p->s != ',') {
             break;
@@ -1711,7 +1804,8 @@ static double parse_input_statement(Parser* p) {
         buffer[sizeof(buffer) - 1] = '\0';
         buffer[strcspn(buffer, "\r\n")] = '\0';
         if (parse_input_fields(buffer, is_string, fields, count)) {
-            if (!store_input(names, is_string, fields, count)) {
+            if (!store_input(names, is_string, arrays, offsets, fields,
+                             count)) {
                 p->err = "out of memory";
             }
             break;
@@ -1923,7 +2017,12 @@ static double parse_primary(Parser* p) {
 
         if (*p->s == '(') {
             double result = NAN;
-            if (!call_string_number_function(p, identifier, &result)) {
+            if (call_string_number_function(p, identifier, &result)) {
+                // LEN, ASC, VAL, or INSTR
+            } else if (find_function(identifier) == NULL &&
+                       find_array(identifier) != NULL) {
+                result = read_number_element(p, identifier);
+            } else {
                 result = parse_function_call(p, identifier);
             }
             free(identifier);
@@ -2482,7 +2581,9 @@ static bool parse_string_term(Parser* p, Str* out) {
         p->err = "type mismatch";
     } else if (*skip_ws(p->s) == '(') {
         p->s = skip_ws(p->s);
-        ok = call_string_function(p, name, out);
+        ok = !is_builtin_name(name) && find_array(name) != NULL
+                 ? read_string_element(p, name, out)
+                 : call_string_function(p, name, out);
     } else {
         StringVariable* v = find_string_variable(name);
         if (v == NULL || v->value == NULL) {
@@ -2651,6 +2752,257 @@ static bool call_string_number_function(Parser* p,
     return true;
 }
 /*----------------------------------------------------------------------------*/
+/* ARRAYS */
+/*----------------------------------------------------------------------------*/
+/* Is name (with '$' for strings) a built-in function? Such names cannot
+ * name arrays or custom functions, as the built-in would always be called. */
+static bool is_builtin_name(const char* name) {
+    static const char* const builtins[] = {"LEN",   "ASC",    "VAL",  "INSTR",
+                                           "LEFT$", "RIGHT$", "MID$", "CHR$",
+                                           "STR$",  NULL};
+    for (const char* const* b = builtins; *b != NULL; b++) {
+        if (name_is(name, *b)) {
+            return true;
+        }
+    }
+    return false;
+}
+/*----------------------------------------------------------------------------*/
+/* Most elements an array may have: G2BASIC_MAX_ARRAY_ELEMENTS, or less where
+ * size_t is too narrow for that many 8-byte elements. Subscripts and counts
+ * stay below it, so size_t arithmetic on them cannot wrap. */
+static size_t array_limit(void) {
+    size_t cap = SIZE_MAX / sizeof(double);
+    return (unsigned long long)G2BASIC_MAX_ARRAY_ELEMENTS < cap
+               ? (size_t)G2BASIC_MAX_ARRAY_ELEMENTS
+               : cap;
+}
+/*----------------------------------------------------------------------------*/
+/* Read "(e1[, e2[, e3]])" at p->s. Each value is truncated to a whole number
+ * of 0 or more. Returns the number of subscripts, or 0 with p->err set. */
+static int parse_subscripts(Parser* p, size_t subscripts[], bool dim) {
+    expect(p, '(');
+    if (p->err || !enter_nesting(p)) {
+        return 0;
+    }
+    int n = 0;
+    while (true) {
+        if (n == MAX_ARRAY_DIMS) {
+            p->err = "too many subscripts";
+            return 0;
+        }
+        double value = parse_expr(p);
+        if (p->err) {
+            return 0;
+        }
+        if (!(value >= 0.0 && value < (double)array_limit())) {
+            p->err = value >= 0.0 && dim ? "array too large"
+                                         : "subscript out of range";
+            return 0;
+        }
+        subscripts[n++] = (size_t)value;
+        p->s = skip_ws(p->s);
+        if (*p->s != ',') {
+            break;
+        }
+        p->s++;
+    }
+    leave_nesting(p);
+    expect(p, ')');
+    return p->err ? 0 : n;
+}
+/*----------------------------------------------------------------------------*/
+/* Read the subscripts of an element of array name and find it. */
+static bool parse_element(Parser* p,
+                          const char* name,
+                          Array** array,
+                          size_t* offset) {
+    size_t subscripts[MAX_ARRAY_DIMS];
+    int n = parse_subscripts(p, subscripts, false);
+    if (n == 0) {
+        return false;
+    }
+    Array* a = find_array(name);
+    if (a == NULL) {
+        static char msg[64];
+        snprintf(msg, sizeof(msg), "array '%.36s' not dimensioned", name);
+        p->err = msg;
+        return false;
+    }
+    if (n != a->dims) {
+        p->err = "wrong number of subscripts";
+        return false;
+    }
+    size_t index = 0;
+    for (int i = 0; i < n; i++) {
+        if (subscripts[i] > a->bounds[i]) {
+            p->err = "subscript out of range";
+            return false;
+        }
+        index = index * (a->bounds[i] + 1) + subscripts[i];
+    }
+    *array = a;
+    *offset = index;
+    return true;
+}
+/*----------------------------------------------------------------------------*/
+/* Value of a number array element: name(subscripts), p->s at '('. */
+static double read_number_element(Parser* p, const char* name) {
+    Array* a = NULL;
+    size_t offset = 0;
+    if (!parse_element(p, name, &a, &offset)) {
+        return NAN;
+    }
+    return a->numbers[offset];
+}
+/*----------------------------------------------------------------------------*/
+/* Copy of a string array element: name$(subscripts), p->s at '('. */
+static bool read_string_element(Parser* p, const char* name, Str* out) {
+    Array* a = NULL;
+    size_t offset = 0;
+    if (!parse_element(p, name, &a, &offset)) {
+        return false;
+    }
+    const char* text = a->strings[offset] != NULL ? a->strings[offset] : "";
+    return str_make(p, out, text, strlen(text));
+}
+/*----------------------------------------------------------------------------*/
+/* Create array name with the given highest indexes, replacing an array of
+ * the same name. Takes ownership of name on success. The old array stays
+ * when memory runs out. */
+static bool create_array(Parser* p,
+                         char* name,
+                         bool is_string,
+                         const size_t bounds[],
+                         int dims) {
+    size_t count = 1;
+    for (int i = 0; i < dims; i++) {
+        // bounds[i] < array_limit(), so bounds[i] + 1 cannot wrap
+        if (bounds[i] + 1 > array_limit() / count) {
+            p->err = "array too large";
+            return false;
+        }
+        count *= bounds[i] + 1;
+    }
+    Array* a = (Array*)calloc(1, sizeof(Array));
+    if (a == NULL) {
+        p->err = "out of memory";
+        return false;
+    }
+    if (is_string) {
+        a->strings = (char**)calloc(count, sizeof(char*));
+    } else {
+        a->numbers = (double*)calloc(count, sizeof(double));
+    }
+    if (a->strings == NULL && a->numbers == NULL) {
+        free(a);
+        p->err = "out of memory";
+        return false;
+    }
+    a->name = name;
+    a->dims = dims;
+    a->count = count;
+    for (int i = 0; i < dims; i++) {
+        a->bounds[i] = bounds[i];
+    }
+
+    Array** link = &arrays_head;
+    while (*link != NULL && strcmp((*link)->name, name) != 0) {
+        link = &(*link)->next;
+    }
+    if (*link != NULL) {  // DIM again: replace the old array
+        Array* old = *link;
+        a->next = old->next;
+        free_array(old);
+    }
+    *link = a;
+    return true;
+}
+/*----------------------------------------------------------------------------*/
+/* DIM name(bounds)[, name(bounds) ...] */
+static double parse_dim_statement(Parser* p) {
+    while (true) {
+        p->s = skip_ws(p->s);
+        if (!is_alpha_or_underscore(*p->s)) {
+            p->err = "expected array name after DIM";
+            return NAN;
+        }
+        char* name = NULL;
+        bool is_string = false;
+        if (!parse_name(p, &name, &is_string)) {
+            p->err = p->err ? p->err : "out of memory";
+            return NAN;
+        }
+        size_t bounds[MAX_ARRAY_DIMS];
+        int dims = 0;
+        if (find_function(name) != NULL || is_builtin_name(name)) {
+            static char msg[64];
+            snprintf(msg, sizeof(msg), "'%.40s' is a function", name);
+            p->err = msg;
+        } else {
+            dims = parse_subscripts(p, bounds, true);
+        }
+        if (dims == 0 || !create_array(p, name, is_string, bounds, dims)) {
+            free(name);
+            return NAN;
+        }
+        p->s = skip_ws(p->s);
+        if (*p->s != ',') {
+            return 0.0;
+        }
+        p->s++;
+    }
+}
+/*----------------------------------------------------------------------------*/
+/* Does an assignment follow the parenthesized subscripts at s? Finds the
+ * matching ')' without evaluating anything and looks for '='. */
+static bool assignment_follows(const char* s) {
+    int depth = 0;
+    for (; *s != '\0'; s++) {
+        if (*s == '"') {
+            s = strchr(s + 1, '"');
+            if (s == NULL) {
+                return false;
+            }
+        } else if (*s == '(') {
+            depth++;
+        } else if (*s == ')' && --depth == 0) {
+            return *skip_ws(s + 1) == '=';
+        }
+    }
+    return false;
+}
+/*----------------------------------------------------------------------------*/
+/* name(subscripts) = value, with p->s at '('. Takes ownership of name. */
+static double assign_element(Parser* p, char* name, bool is_string) {
+    Array* a = NULL;
+    size_t offset = 0;
+    bool found = parse_element(p, name, &a, &offset);
+    free(name);
+    if (!found) {
+        return NAN;
+    }
+    p->s = skip_ws(p->s) + 1;  // '=' was seen by assignment_follows()
+    if (!is_string) {
+        double value = parse_expr(p);
+        if (p->err == NULL) {
+            a->numbers[offset] = value;
+        }
+        return value;
+    }
+    Str value;
+    if (!parse_string_expr(p, &value)) {
+        return NAN;
+    }
+    if (string_followed_by_operator(p)) {
+        str_free(&value);
+        return NAN;
+    }
+    free(a->strings[offset]);
+    a->strings[offset] = value.text;  // Takes the heap copy
+    return 0.0;
+}
+/*----------------------------------------------------------------------------*/
 /* NAME$ = string_expr. Takes ownership of name. Keeps the old value when
  * evaluation or allocation fails. */
 static double assign_string(Parser* p, char* name) {
@@ -2695,6 +3047,11 @@ static double parse_statement(Parser* p) {
         if (!parse_name(p, &var_name, &is_string)) {
             p->err = p->err ? p->err : "out of memory";
             return NAN;
+        }
+        if (*skip_ws(p->s) == '(' && find_function(var_name) == NULL &&
+            !is_builtin_name(var_name) && assignment_follows(skip_ws(p->s))) {
+            p->s = skip_ws(p->s);
+            return assign_element(p, var_name, is_string);
         }
         p->s = skip_ws(p->s);
 

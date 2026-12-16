@@ -216,6 +216,14 @@ registers `millis()` to read its uptime clock.
   `LEFT$`, `MID$`, and the like) holds up to that many bytes, so a deeply
   nested string expression can hold roughly `G2BASIC_MAX_NESTING` times
   256 to 512 bytes of heap at once.
+- **Arrays.** `DIM` allocates all elements at once: 8 bytes per number and a
+  pointer per string element, plus each string's text. The total is limited
+  to `G2BASIC_MAX_ARRAY_ELEMENTS` (1,000,000 by default; define it when
+  compiling `g2basic.c`), but on a microcontroller memory usually runs out
+  first, which `DIM` reports as `out of memory`. Replacing an array with `DIM`
+  builds the new one before freeing the old one, so it briefly needs memory
+  for both. Where `size_t` is narrower, as on 16-bit targets, the limit is
+  lowered so that element counts cannot overflow.
 - **Statement buffer.** Each statement is copied into a heap buffer before it
   runs. The buffer grows to the longest statement and is freed by
   `g2basic_init()`. If it cannot grow, the statement fails with

@@ -5,6 +5,18 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.7.0] - 2026-12-16
+
+### Added
+- `DIM` creates number and string arrays with up to three subscripts, each
+  from 0 to the given highest index. Elements can be read, assigned, and read
+  by `INPUT`. `DIM` on an existing array replaces it.
+- Arrays are limited to `G2BASIC_MAX_ARRAY_ELEMENTS` (1,000,000) elements.
+
+### Changed
+- **Breaking:** `DIM` is a statement keyword, so a line starting with a
+  variable named `DIM` is now a `DIM` statement.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added

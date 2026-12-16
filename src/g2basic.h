@@ -136,8 +136,9 @@ void g2basic_set_break_check(int (*should_break)(void));
  * @retval -1 @p name or @p func_ptr is `NULL`, the name is not a valid
  *            identifier, is already registered (built-in functions
  *            included), is a reserved word (`AND`, `OR`, `NOT`, `MOD`,
- *            `ELSE`), or is the name of a built-in string function (`LEN`,
- *            `ASC`, `VAL`, `INSTR`) in any letter case; @p arg_count is
+ *            `ELSE`), is the name of a built-in string function (`LEN`,
+ *            `ASC`, `VAL`, `INSTR`) in any letter case, or names an array
+ *            created by `DIM`; @p arg_count is
  *            outside -1 to 8; or memory allocation failed. An existing
  *            function is never replaced.
  *

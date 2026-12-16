@@ -44,11 +44,13 @@ calculation.
   Hexadecimal such as `0x1F` is also accepted.
 - **Identifiers** start with a letter or underscore, followed by letters,
   digits, or underscores. Variable and function names are case-sensitive: `x`
-  and `X` are different variables, and the built-in functions are lowercase.
-- **Keywords** (`PRINT`, `INPUT`, `REM`, `IF`, `THEN`, `ELSE`, `FOR`, `TO`,
-  `STEP`, `NEXT`, `GOTO`, `GOSUB`, `RETURN`, `END`, and the commands) are
-  case-insensitive. A statement keyword must be followed by a space or the end
-  of the line. `PRINT(1)` is read as a call to a function named `PRINT`.
+  and `X` are different variables. The built-in math functions are lowercase;
+  the string functions accept any letter case.
+- **Keywords** (`PRINT`, `INPUT`, `REM`, `DIM`, `IF`, `THEN`, `ELSE`,
+  `FOR`, `TO`, `STEP`, `NEXT`, `GOTO`, `GOSUB`, `RETURN`, `END`, and the
+  commands) are case-insensitive. A statement keyword must be followed by a
+  space or the end of the line. `PRINT(1)` is read as a call to a function
+  named `PRINT`.
 - **Reserved words.** The operator words `AND`, `OR`, `NOT`, and `MOD`, and
   `ELSE`, cannot be used as variable or function names in any letter case; the
   error is `reserved word 'AND'`. Longer names that start with them, such as
@@ -110,6 +112,8 @@ checks the argument count. See [built-in functions](#built-in-functions).
 | --- | --- |
 | `name = expr` | Assigns a number variable (there is no `LET`). |
 | `name$ = string` | Assigns a string variable. |
+| `DIM a(n)[, b$(n, m) ...]` | Creates arrays; see [arrays](#arrays). |
+| `a(i) = expr`, `a$(i, j) = string` | Assigns an array element. |
 | `expr` | Evaluates an expression. |
 | `PRINT item, ...` | Prints numbers and strings; see [printing](#printing). |
 | `INPUT ["prompt";] v, ...` | Reads numbers and strings typed by the user into variables; see [input](#input). |
@@ -271,6 +275,37 @@ positions are truncated toward zero to whole numbers, so `LEFT$(s$, 0.9)` is
 `invalid argument`. A number variable may be called `LEN`, but `LEN`, `ASC`,
 `VAL`, and `INSTR` cannot be registered as custom functions.
 
+## Arrays
+
+`DIM` creates an array of numbers, or of strings when the name ends in `$`,
+with one to three subscripts. Each subscript runs from 0 to the given
+highest index, and every element starts as 0 or `""`:
+
+```basic
+10 DIM SCORE(9), NAME$(9), BOARD(7, 7)
+20 SCORE(0) = 100: NAME$(0) = "Ann": BOARD(3, 4) = 1
+30 FOR I = 0 TO 9: PRINT NAME$(I); SCORE(I): NEXT I
+```
+
+- An array must be created with `DIM` before use; reading or assigning an
+  element of an unknown array is `unknown function 'A'` or
+  `array 'A' not dimensioned`. There is no automatic `DIM` as in Microsoft
+  BASIC, so a misspelled function name still fails instead of reading an
+  empty array.
+- `DIM` on an existing array replaces it with a new, cleared one, so a
+  program that starts with `DIM` can be run again.
+- Subscripts are expressions, truncated toward zero. A subscript below 0 or
+  above the highest index is `subscript out of range`; the wrong number of
+  subscripts is `wrong number of subscripts`. A negative highest index in
+  `DIM` is also `subscript out of range`.
+- An array may have at most 1,000,000 elements (`G2BASIC_MAX_ARRAY_ELEMENTS`
+  when the library is compiled); more is `array too large`. Each number
+  element takes 8 bytes, and each string element a pointer plus its text.
+- Arrays, variables, and functions have separate names: `A`, `A$`, `A(1)`,
+  and `A$(1)` can all exist at once. A name that is a function cannot be an
+  array: `DIM sqrt(3)` is `'sqrt' is a function`. Arrays are kept between
+  runs, like variables, and `INPUT` can read into elements: `INPUT A(I)`.
+
 ## Commands
 
 | Command | Effect |
@@ -306,7 +341,7 @@ the limits described in [development](development.md#approximate-math).
 
 ## Not supported
 
-`LET`, arrays (`DIM`),
+`LET`, automatic `DIM`,
 `ON ... GOTO`, `STOP`/`CONT`, `'` comments, and saving or loading programs.
 
 ## Error messages
@@ -325,6 +360,10 @@ printed as `Error in line N: message`.
 | `input interrupted` | The host's line reader failed, for example on Ctrl-C or end of input. |
 | `reserved word 'AND'` | `AND`, `OR`, `NOT`, `MOD`, or `ELSE` used as a name. |
 | `fractional powers need pow()` | `^` with a non-integer exponent when no `pow` function is registered. |
+| `array 'A' not dimensioned` | Assigning to, or reading with `INPUT` into, an element of an array that `DIM` did not create. |
+| `subscript out of range`, `wrong number of subscripts`, `too many subscripts` | A bad subscript; see [arrays](#arrays). |
+| `array too large` | `DIM` with more than 1,000,000 elements. |
+| `expected array name after DIM`, `'name' is a function` | Malformed `DIM`. |
 | `type mismatch` | A string where a number is needed, or the other way round. |
 | `string too long` | A string longer than 255 bytes. |
 | `invalid argument` | A string function got a count, position, or code outside its range. |
