@@ -19,7 +19,12 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y build-essential cmake
+        sudo apt-get install -y build-essential cmake clang-format-18
+
+    - name: Check formatting
+      run: |
+        clang-format-18 --dry-run --Werror \
+          src/*.c src/*.h examples/interactive/*.c tests/*.c
         
     - name: Create build directory
       run: mkdir -p build
@@ -55,6 +60,12 @@ jobs:
         
     - name: Run tests
       run: ctest --test-dir build --output-on-failure
+
+    - name: Build and test with Clang
+      run: |
+        CC=clang cmake -S . -B build-clang -DCMAKE_BUILD_TYPE=Release
+        cmake --build build-clang -j$(nproc)
+        ctest --test-dir build-clang --output-on-failure
 
     - name: Run tests with sanitizers
       run: |

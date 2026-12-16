@@ -113,6 +113,3 @@ fixed upper bound.
 These are current behaviors, documented so hosts can plan for them:
 
 - The no-math backend still registers `min` and `max`.
-- CMake's `add_compile_options(... -Werror)` call comes after the library
-  target is created, so it applies only to the example, not to the library.
-  The library itself compiles cleanly with `-Wall -Wextra -Wpedantic -Werror`.

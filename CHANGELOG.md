@@ -5,6 +5,18 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.4.2] - 2026-12-16
+
+### Added
+- `G2BASIC_STRICT_WARNINGS` CMake option, on in standalone builds and off when
+  embedded. It compiles the library, example, and tests with
+  `-Wall -Wextra -Wpedantic -Werror`. Previously these flags reached only the
+  example, and an embedding host's build is unchanged.
+
+### Fixed
+- `.clang-format` is a valid configuration (80 columns, newline at end of
+  file); CI checks formatting and builds with Clang as well as GCC.
+
 ## [0.4.1] - 2026-12-16
 
 ### Fixed

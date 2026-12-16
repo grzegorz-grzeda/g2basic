@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.15)
 
 project(g2basic 
     LANGUAGES C
-    VERSION 0.4.1
+    VERSION 0.4.2
     DESCRIPTION "G2Basic interpreter for Microcontrollers"
 )
 
@@ -23,6 +23,14 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 endif()
 option(G2BASIC_BUILD_EXAMPLES "Build G2Basic examples" ${G2BASIC_BUILD_EXAMPLES_DEFAULT})
 option(G2BASIC_BUILD_TESTS "Build G2Basic tests and register them with CTest" ${G2BASIC_BUILD_EXAMPLES_DEFAULT})
+option(G2BASIC_STRICT_WARNINGS "Compile everything in this project with -Wall -Wextra -Wpedantic -Werror"
+    ${G2BASIC_BUILD_EXAMPLES_DEFAULT})
+
+# Set before any target is created, so the library is checked too. Off when
+# embedded: the host's compiler and flags decide what its build accepts.
+if(G2BASIC_STRICT_WARNINGS)
+    add_compile_options(-Wall -Wextra -Wpedantic -Werror)
+endif()
 
 option(G2BASIC_ENABLE_MATH_FUNCTIONS "Register built-in math functions" ${G2BASIC_ENABLE_MATH_FUNCTIONS_DEFAULT})
 
@@ -40,9 +48,6 @@ add_library(${PROJECT_NAME})
 
 add_subdirectory(src)
 target_compile_definitions(${PROJECT_NAME} PRIVATE G2BASIC_MAX_NESTING=${G2BASIC_MAX_NESTING})
-
-# Compiler options
-add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 
 if(G2BASIC_ENABLE_MATH_FUNCTIONS AND G2BASIC_ENABLE_MATH)
     target_link_libraries(${PROJECT_NAME} PRIVATE m)

@@ -16,9 +16,9 @@
  *
  * @copyright SPDX-License-Identifier: MIT
  */
-/*--------------------------------------------------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------*/
 /* SPDX-License-Identifier: MIT */
-/*--------------------------------------------------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------*/
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -53,7 +53,7 @@ static void* test_realloc(void* pointer, size_t size) {
 #include "g2basic.c"
 #undef calloc
 #undef realloc
-/*--------------------------------------------------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------*/
 /* Test harness */
 
 static int failures = 0;
@@ -158,7 +158,8 @@ static void check_true(int condition, const char* name, const char* detail) {
     checks++;
     if (!condition) {
         failures++;
-        printf("FAIL: %s%s%s\n", name, detail ? ": " : "", detail ? detail : "");
+        printf("FAIL: %s%s%s\n", name, detail ? ": " : "",
+               detail ? detail : "");
     }
 }
 
@@ -166,8 +167,9 @@ static void check_output(const char* name, const char* expected) {
     checks++;
     if (strcmp(output, expected) != 0) {
         failures++;
-        printf("FAIL: %s\n--- expected ---\n%s--- got ---\n%s----------------\n",
-               name, expected, output);
+        printf(
+            "FAIL: %s\n--- expected ---\n%s--- got ---\n%s----------------\n",
+            name, expected, output);
     }
 }
 
@@ -189,7 +191,7 @@ static void script(const char* name, const char* lines, const char* expected) {
     feed_script(lines);
     check_output(name, expected);
 }
-/*--------------------------------------------------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------*/
 /* Custom functions used by the tests */
 
 static double fn_answer(double args[], int count) {
@@ -218,7 +220,7 @@ static void print_integer(double value) {
     number_calls++;
     capture_printf("<%ld>", (long)value);
 }
-/*--------------------------------------------------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------*/
 /* Tests */
 
 static void test_parse_contract(void) {
@@ -246,20 +248,24 @@ static void test_parse_contract(void) {
 
     const char* error = NULL;
     result = 99.0;
-    check_int("line number too large", -1, g2basic_parse("65536 PRINT 1", &result, &error));
+    check_int("line number too large", -1,
+              g2basic_parse("65536 PRINT 1", &result, &error));
     check_true(error != NULL && strcmp(error, "line number out of range") == 0,
                "out-of-range line sets the error", error);
     check_double("out-of-range line keeps result", 99.0, result);
     error = NULL;
-    check_int("huge line number", -1,
-              g2basic_parse("99999999999999999999999 PRINT 1", &result, &error));
+    check_int(
+        "huge line number", -1,
+        g2basic_parse("99999999999999999999999 PRINT 1", &result, &error));
     check_true(error != NULL, "huge line number sets the error", NULL);
 
     check_int("NULL result and error", 0, g2basic_parse("z = 3", NULL, NULL));
-    check_int("NULL error on failure", -1, g2basic_parse("PRINT nope", NULL, NULL));
+    check_int("NULL error on failure", -1,
+              g2basic_parse("PRINT nope", NULL, NULL));
     error = NULL;
     check_int("NULL input", -1, g2basic_parse(NULL, &result, &error));
-    check_true(error != NULL && strcmp(error, "no input") == 0, "NULL input error", error);
+    check_true(error != NULL && strcmp(error, "no input") == 0,
+               "NULL input error", error);
     output_len = 0;
 
     check_int("command returns 3", 3, feed("LIST", &result));
@@ -271,31 +277,41 @@ static void test_parse_contract(void) {
     feed("10 y = nope", NULL);
     error = NULL;
     result = 99.0;
-    check_int("RUN returns -2 on failure", -2, g2basic_parse("RUN", &result, &error));
+    check_int("RUN returns -2 on failure", -2,
+              g2basic_parse("RUN", &result, &error));
     check_true(error == NULL, "RUN failure sets no error", NULL);
     check_double("RUN failure keeps result", 99.0, result);
-    check_int("immediate jump into a failing program returns -2", -2, feed("GOTO 10", NULL));
-    check_int("immediate error before the jump returns -1", -1, feed("GOTO 11", NULL));
+    check_int("immediate jump into a failing program returns -2", -2,
+              feed("GOTO 10", NULL));
+    check_int("immediate error before the jump returns -1", -1,
+              feed("GOTO 11", NULL));
 
     reset();
-    feed_script("100 RETURN\n200 y = nope\n300 END\n400 INPUT a\n500 GOSUB 200");
-    check_int("GOSUB into a failing line returns -2", -2, feed("GOSUB 200", NULL));
+    feed_script(
+        "100 RETURN\n200 y = nope\n300 END\n400 INPUT a\n500 GOSUB 200");
+    check_int("GOSUB into a failing line returns -2", -2,
+              feed("GOSUB 200", NULL));
     check_int("failure after RETURN to the immediate line returns -1", -1,
               feed("GOSUB 100: PRINT nope", NULL));
-    check_int("INPUT interrupted in the program returns -2", -2, feed("GOTO 400", NULL));
-    check_int("INPUT interrupted at the prompt returns -1", -1, feed("INPUT a", NULL));
+    check_int("INPUT interrupted in the program returns -2", -2,
+              feed("GOTO 400", NULL));
+    check_int("INPUT interrupted at the prompt returns -1", -1,
+              feed("INPUT a", NULL));
     check_int("GOTO to END returns 0", 0, feed("GOTO 300", NULL));
-    check_int("failed program leaves no GOSUB return", -2, feed("GOTO 500", NULL));
+    check_int("failed program leaves no GOSUB return", -2,
+              feed("GOTO 500", NULL));
     output_len = 0;
     check_int("RETURN after a failed program", -1, feed("RETURN", NULL));
-    check_output("RETURN after a failed program", "Error: RETURN without matching GOSUB\n");
+    check_output("RETURN after a failed program",
+                 "Error: RETURN without matching GOSUB\n");
     feed_script("10 GOSUB 100: y = nope\n100 RETURN");
     feed("FOR i = 1 TO 2", NULL);
     check_int("failed RUN", -2, feed("RUN", NULL));
     output_len = 0;
     feed_script("RETURN\nNEXT i");
     check_output("failed RUN leaves no loops or returns",
-                 "Error: RETURN without matching GOSUB\nError: NEXT without matching FOR\n");
+                 "Error: RETURN without matching GOSUB\nError: NEXT without "
+                 "matching FOR\n");
 }
 
 static void test_program_editing(void) {
@@ -304,8 +320,8 @@ static void test_program_editing(void) {
            "10\n40\n25 PRINT  \"spaced\"\nLIST\nRUN",
            "20 PRINT 22\n25 PRINT  \"spaced\"\n30 PRINT 3\n22\nspaced\n3\n");
 
-    script("NEW keeps variables",
-           "x = 7\n10 PRINT 1\nNEW\nLIST\nRUN\nPRINT x", "7\n");
+    script("NEW keeps variables", "x = 7\n10 PRINT 1\nNEW\nLIST\nRUN\nPRINT x",
+           "7\n");
 
     script("commands are case-insensitive and ignore trailing text",
            "10 print 5\nlist all\nRun now", "10 print 5\n5\n");
@@ -316,29 +332,30 @@ static void test_program_editing(void) {
            "10 PRINT 1\n20 PRINT 2\n30 PRINT 3\n10 PRINT 11\n30 PRINT 33\nLIST",
            "10 PRINT 11\n20 PRINT 2\n30 PRINT 33\n");
 
-    script("RUN clears loops and subroutines left by immediate lines",
-           "FOR I = 1 TO 2\n50 NEXT I\nRUN\nNEW\n70 END\nGOSUB 70\n60 RETURN\nRUN",
-           "Error in line 50: NEXT without matching FOR\n"
-           "Error in line 60: RETURN without matching GOSUB\n");
+    script(
+        "RUN clears loops and subroutines left by immediate lines",
+        "FOR I = 1 TO 2\n50 NEXT I\nRUN\nNEW\n70 END\nGOSUB 70\n60 RETURN\nRUN",
+        "Error in line 50: NEXT without matching FOR\n"
+        "Error in line 60: RETURN without matching GOSUB\n");
 }
 
 static void test_values_and_expressions(void) {
-    script("number formats",
-           "PRINT 1 / 3, 1e16, 0x1F, .5, 2.5e-3, -0",
+    script("number formats", "PRINT 1 / 3, 1e16, 0x1F, .5, 2.5e-3, -0",
            "0.333333333333333 1e+16 31 0.5 0.0025 -0\n");
 
-    script("operators and precedence",
-           "PRINT 2 + 3 * 4, (2 + 3) * 4, 10 - 2 - 3, 8 / 2 / 2, -(-3), +4, 7 / 2",
-           "14 20 5 2 3 4 3.5\n");
+    script(
+        "operators and precedence",
+        "PRINT 2 + 3 * 4, (2 + 3) * 4, 10 - 2 - 3, 8 / 2 / 2, -(-3), +4, 7 / 2",
+        "14 20 5 2 3 4 3.5\n");
 
-    script("errors inside operands",
-           "PRINT 2 * nope\nPRINT (nope)\nPRINT -nope\nPRINT min(1, nope)",
-           "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n"
-           "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n");
+    script(
+        "errors inside operands",
+        "PRINT 2 * nope\nPRINT (nope)\nPRINT -nope\nPRINT min(1, nope)",
+        "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n"
+        "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n");
 
     script("variables are case-sensitive",
-           "a = 1\nA = 2\nPRINT a, A\n_x1 = 3\nPRINT _x1",
-           "1 2\n3\n");
+           "a = 1\nA = 2\nPRINT a, A\n_x1 = 3\nPRINT _x1", "1 2\n3\n");
 
     script("expression errors",
            "PRINT 1 / 0\nPRINT 0 / 0\nPRINT nope\nPRINT (1 + 2\nPRINT 1 +\n"
@@ -352,24 +369,35 @@ static void test_values_and_expressions(void) {
 
 static void test_functions(void) {
     reset();
-    check_int("register function", 0, g2basic_register_function("answer", 0, fn_answer));
-    check_int("register variadic", 0, g2basic_register_function("sum", -1, fn_sum));
-    check_int("register NaN function", 0, g2basic_register_function("nan_", 0, fn_nan));
-    check_int("duplicate custom name", -1, g2basic_register_function("answer", 1, fn_sum));
-    check_int("built-in name is taken", -1, g2basic_register_function("min", 2, fn_sum));
+    check_int("register function", 0,
+              g2basic_register_function("answer", 0, fn_answer));
+    check_int("register variadic", 0,
+              g2basic_register_function("sum", -1, fn_sum));
+    check_int("register NaN function", 0,
+              g2basic_register_function("nan_", 0, fn_nan));
+    check_int("duplicate custom name", -1,
+              g2basic_register_function("answer", 1, fn_sum));
+    check_int("built-in name is taken", -1,
+              g2basic_register_function("min", 2, fn_sum));
     check_int("NULL name", -1, g2basic_register_function(NULL, 0, fn_sum));
     check_int("NULL function", -1, g2basic_register_function("f", 0, NULL));
     check_int("empty name", -1, g2basic_register_function("", 0, fn_sum));
-    check_int("name starting with a digit", -1, g2basic_register_function("1f", 0, fn_sum));
-    check_int("name with a space", -1, g2basic_register_function("f g", 0, fn_sum));
-    check_int("argument count below -1", -1, g2basic_register_function("f", -2, fn_sum));
-    check_int("argument count above 8", -1, g2basic_register_function("f", 9, fn_sum));
-    check_int("argument count 8", 0, g2basic_register_function("_f8", 8, fn_sum));
-    feed_script("PRINT answer(), sum(), sum(1, 2, 3, 4, 5, 6, 7, 8)\n"
-                "PRINT min(3, 1, 2), max(3, 1, 2), min(5), max(-5), min(), max()\n"
-                "PRINT answer(1)\nPRINT sum(1, 2, 3, 4, 5, 6, 7, 8, 9)\n"
-                "PRINT missing(1)\nx = nan_()\nPRINT x\nPRINT sum(1, 2\n"
-                "PRINT ANSWER()");
+    check_int("name starting with a digit", -1,
+              g2basic_register_function("1f", 0, fn_sum));
+    check_int("name with a space", -1,
+              g2basic_register_function("f g", 0, fn_sum));
+    check_int("argument count below -1", -1,
+              g2basic_register_function("f", -2, fn_sum));
+    check_int("argument count above 8", -1,
+              g2basic_register_function("f", 9, fn_sum));
+    check_int("argument count 8", 0,
+              g2basic_register_function("_f8", 8, fn_sum));
+    feed_script(
+        "PRINT answer(), sum(), sum(1, 2, 3, 4, 5, 6, 7, 8)\n"
+        "PRINT min(3, 1, 2), max(3, 1, 2), min(5), max(-5), min(), max()\n"
+        "PRINT answer(1)\nPRINT sum(1, 2, 3, 4, 5, 6, 7, 8, 9)\n"
+        "PRINT missing(1)\nx = nan_()\nPRINT x\nPRINT sum(1, 2\n"
+        "PRINT ANSWER()");
     check_output("custom and built-in functions",
                  "42 0 36\n1 3 5 -5 0 0\n"
                  "Error: function 'answer' expects 0 arguments, got 1\n"
@@ -380,7 +408,8 @@ static void test_functions(void) {
                  "Error: unknown function 'ANSWER'\n");
 
     reset();
-    check_int("functions are cleared by init", -1, feed("PRINT answer()", NULL));
+    check_int("functions are cleared by init", -1,
+              feed("PRINT answer()", NULL));
 }
 
 static void test_number_output(void) {
@@ -405,23 +434,28 @@ static void test_number_output(void) {
     g2basic_init(NULL);
     g2basic_set_number_output(print_integer);
     double result = 0.0;
-    check_int("output disabled", 0, g2basic_parse("PRINT 1, \"a\"", &result, &(const char*){NULL}));
+    check_int("output disabled", 0,
+              g2basic_parse("PRINT 1, \"a\"", &result, &(const char*){NULL}));
     check_int("formatter not called without output", 0, number_calls);
-    check_int("LIST and RUN without output", 3, g2basic_parse("RUN", &result, &(const char*){NULL}));
+    check_int("LIST and RUN without output", 3,
+              g2basic_parse("RUN", &result, &(const char*){NULL}));
 }
 
 static void test_print(void) {
     script("PRINT items and separators",
-           "PRINT\nPRINT \"\"\nPRINT \"a\";\"b\", \"c\"\nPRINT 1;\nPRINT 2,\nPRINT \"end\"\n"
+           "PRINT\nPRINT \"\"\nPRINT \"a\";\"b\", \"c\"\nPRINT 1;\nPRINT "
+           "2,\nPRINT \"end\"\n"
            "PRINT \"semi: colon\"; \":\"",
            "\n\nab c\n12 end\nsemi: colon:\n");
 
     script("PRINT errors",
-           "PRINT \"open\nPRINT 1, \"open\nPRINT ;\nPRINT 1,, 2\nPRINT \"a\" 2\nPRINT 1 = 1\n"
+           "PRINT \"open\nPRINT 1, \"open\nPRINT ;\nPRINT 1,, 2\nPRINT \"a\" "
+           "2\nPRINT 1 = 1\n"
            "10 PRINT 5 x\nRUN",
            "Error: unterminated string\n1 Error: unterminated string\n"
            "Error: expected number\n1 Error: expected number\n"
-           "aError: expected ',' or ';' in PRINT\n1Error: expected ',' or ';' in PRINT\n"
+           "aError: expected ',' or ';' in PRINT\n1Error: expected ',' or ';' "
+           "in PRINT\n"
            "5Error in line 10: expected ',' or ';' in PRINT\n");
 
     reset();
@@ -440,10 +474,11 @@ static void test_statements_and_lines(void) {
            "PRINT 1:: PRINT 2 :\n:\n10 : PRINT 3 : : PRINT 4\nRUN",
            "1\n2\n3\n4\n");
 
-    script("REM",
-           "REM nothing: PRINT 1\nPRINT 2: REM hidden: PRINT 3\nREM\nrem lower\n"
-           "10 REM\n20 PRINT 5\nRUN\nREMARK = 1\nPRINT REMARK",
-           "2\n5\n1\n");
+    script(
+        "REM",
+        "REM nothing: PRINT 1\nPRINT 2: REM hidden: PRINT 3\nREM\nrem lower\n"
+        "10 REM\n20 PRINT 5\nRUN\nREMARK = 1\nPRINT REMARK",
+        "2\n5\n1\n");
 
     script("keywords need a following space",
            "PRINT(1)\nPRINT1 = 4\nPRINT PRINT1",
@@ -471,30 +506,35 @@ static void test_if(void) {
            "60 IF 1 = 1 THEN IF 2 = 3 THEN PRINT 0: PRINT 0\n70 PRINT 70\nRUN",
            "40\n50\n51\n70\n");
 
-    script("IF errors",
-           "IF 1 THEN PRINT 1\nIF 1 = 1 PRINT 1\nIF 1 = 1 THEN 70000\n"
-           "IF nope = 1 THEN PRINT 1\nIF 1 = nope THEN PRINT 1\nIF 1 =< 2 THEN PRINT 1\n"
-           "IF 1 = 2 THEN anything at all\n10 IF 1 = 1 THEN 99\nRUN",
-           "Error: expected comparison operator\n"
-           "Error: expected THEN after IF condition\n"
-           "Error: invalid IF-THEN line number\n"
-           "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n"
-           "Error: expected number\n"
-           "Error in line 10: line 99 not found\n");
+    script(
+        "IF errors",
+        "IF 1 THEN PRINT 1\nIF 1 = 1 PRINT 1\nIF 1 = 1 THEN 70000\n"
+        "IF nope = 1 THEN PRINT 1\nIF 1 = nope THEN PRINT 1\nIF 1 =< 2 THEN "
+        "PRINT 1\n"
+        "IF 1 = 2 THEN anything at all\n10 IF 1 = 1 THEN 99\nRUN",
+        "Error: expected comparison operator\n"
+        "Error: expected THEN after IF condition\n"
+        "Error: invalid IF-THEN line number\n"
+        "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n"
+        "Error: expected number\n"
+        "Error in line 10: line 99 not found\n");
 }
 
 static void test_goto_gosub(void) {
-    script("GOTO and GOSUB errors",
-           "GOTO x\nGOTO 70000\nGOSUB x\nGOSUB 70000\nRETURN\nGOTO 5\nGOSUB 5\n"
-           "10 GOSUB 99\nRUN",
-           "Error: GOTO requires a line number\nError: invalid GOTO line number\n"
-           "Error: GOSUB requires a line number\nError: invalid GOSUB line number\n"
-           "Error: RETURN without matching GOSUB\n"
-           "Error: line 5 not found\nError: line 5 not found\n"
-           "Error in line 10: line 99 not found\n");
+    script(
+        "GOTO and GOSUB errors",
+        "GOTO x\nGOTO 70000\nGOSUB x\nGOSUB 70000\nRETURN\nGOTO 5\nGOSUB 5\n"
+        "10 GOSUB 99\nRUN",
+        "Error: GOTO requires a line number\nError: invalid GOTO line number\n"
+        "Error: GOSUB requires a line number\nError: invalid GOSUB line "
+        "number\n"
+        "Error: RETURN without matching GOSUB\n"
+        "Error: line 5 not found\nError: line 5 not found\n"
+        "Error in line 10: line 99 not found\n");
 
     script("nested GOSUB and RETURN at the end of the program",
-           "10 GOSUB 100: PRINT \"a\"\n20 GOSUB 200\n30 END\n100 GOSUB 200: RETURN\n"
+           "10 GOSUB 100: PRINT \"a\"\n20 GOSUB 200\n30 END\n100 GOSUB 200: "
+           "RETURN\n"
            "200 PRINT \"s\": RETURN\nRUN",
            "s\na\ns\n");
 
@@ -502,7 +542,8 @@ static void test_goto_gosub(void) {
            "10 i = 0\n20 i = i + 1: IF i < 3 THEN 20\n30 PRINT i\nRUN", "3\n");
 
     script("immediate GOSUB returns to the immediate line",
-           "100 PRINT \"in\": RETURN\nGOSUB 100: PRINT \"out\": GOSUB 100", "in\nout\nin\n");
+           "100 PRINT \"in\": RETURN\nGOSUB 100: PRINT \"out\": GOSUB 100",
+           "in\nout\nin\n");
 }
 
 static void test_for_next(void) {
@@ -513,30 +554,33 @@ static void test_for_next(void) {
            "for j = 1 to 2 step 1: print j: next j",
            "10741\n0,0.25,0.5,0.75,1,\n5\n5\n1\n2\n");
 
-    script("FOR with expressions and nested loops across lines",
-           "n = 2\n10 FOR A = n - 1 TO n * 1\n20 FOR B = A TO 2\n30 PRINT A; B\n"
-           "40 NEXT B\n50 NEXT A\n60 PRINT \"done\"\nRUN",
-           "11\n12\n22\ndone\n");
+    script(
+        "FOR with expressions and nested loops across lines",
+        "n = 2\n10 FOR A = n - 1 TO n * 1\n20 FOR B = A TO 2\n30 PRINT A; B\n"
+        "40 NEXT B\n50 NEXT A\n60 PRINT \"done\"\nRUN",
+        "11\n12\n22\ndone\n");
 
     script("FOR as the last statement of the program",
            "10 PRINT 1: FOR I = 1 TO 3\nRUN\n20 NEXT I\nRUN", "1\n1\n");
 
     reset();
     g2basic_register_function("nan_", 0, fn_nan);
-    feed_script("FOR 1 = 2 TO 3\nFOR I 1 TO 3\nFOR I = 1 3\nFOR I = nope TO 3\n"
-                "FOR I = 1 TO nope\nFOR I = 1 TO 3 STEP nope\nNEXT\nNEXT I\n"
-                "FOR I = 1 TO 2: FOR J = 1 TO 2: NEXT I\n"
-                "FOR K = 1 TO 2: K = nan_(): NEXT K");
-    check_output("FOR and NEXT errors",
-                 "Error: expected variable name after FOR\n"
-                 "Error: expected '=' after FOR variable\n"
-                 "Error: expected TO after FOR start value\n"
-                 "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n"
-                 "Error: undefined variable 'nope'\n"
-                 "Error: expected variable name after NEXT\n"
-                 "Error: NEXT without matching FOR\n"
-                 "Error: NEXT variable doesn't match FOR variable\n"
-                 "Error: FOR variable not found\n");
+    feed_script(
+        "FOR 1 = 2 TO 3\nFOR I 1 TO 3\nFOR I = 1 3\nFOR I = nope TO 3\n"
+        "FOR I = 1 TO nope\nFOR I = 1 TO 3 STEP nope\nNEXT\nNEXT I\n"
+        "FOR I = 1 TO 2: FOR J = 1 TO 2: NEXT I\n"
+        "FOR K = 1 TO 2: K = nan_(): NEXT K");
+    check_output(
+        "FOR and NEXT errors",
+        "Error: expected variable name after FOR\n"
+        "Error: expected '=' after FOR variable\n"
+        "Error: expected TO after FOR start value\n"
+        "Error: undefined variable 'nope'\nError: undefined variable 'nope'\n"
+        "Error: undefined variable 'nope'\n"
+        "Error: expected variable name after NEXT\n"
+        "Error: NEXT without matching FOR\n"
+        "Error: NEXT variable doesn't match FOR variable\n"
+        "Error: FOR variable not found\n");
 }
 
 static void test_input(void) {
@@ -547,8 +591,8 @@ static void test_input(void) {
     check_output("INPUT values", "? b, c? 12\n");
 
     static const char* const retries[] = {
-        "",        "1",       "1, 2, 3", "1 2", "nan", "x, 2", "1,", "  -1.5e1 , 0x10  ",
-        NULL};
+        "",     "1",  "1, 2, 3",           "1 2", "nan",
+        "x, 2", "1,", "  -1.5e1 , 0x10  ", NULL};
     reset();
     input_lines = retries;
     feed("INPUT \"p\", x, y: PRINT x; y", NULL);
@@ -559,7 +603,8 @@ static void test_input(void) {
 
     static const char* const long_line[] = {
         "1234567890123456789012345678901234567890123456789012345678901234567890"
-        "1234567890123456789012345678901234567890123456789012345678901234567890",
+        "123456789012345678901234567890123456789012345678901234567890123456789"
+        "0",
         "7", NULL};
     reset();
     input_lines = long_line;
@@ -587,13 +632,15 @@ static void test_input(void) {
     reset();
     g2basic_set_input(NULL);
     feed("INPUT x", NULL);
-    check_output("INPUT without a reader", "Error: INPUT not supported by host\n");
+    check_output("INPUT without a reader",
+                 "Error: INPUT not supported by host\n");
 
     reset();
     input_lines = values;
     g2basic_init(capture);
     feed("INPUT x", NULL);
-    check_output("init clears the reader", "Error: INPUT not supported by host\n");
+    check_output("init clears the reader",
+                 "Error: INPUT not supported by host\n");
 }
 
 static void test_break(void) {
@@ -613,13 +660,16 @@ static void test_break(void) {
     break_after = 0;
     feed("10 PRINT 1", NULL);
     check_int("RUN stopped by break returns -2", -2, feed("RUN", NULL));
-    check_int("immediate line stopped by break returns -2", -2, feed("PRINT 2", NULL));
-    check_output("break before the first statement", "Break in line 10\nBreak\n");
+    check_int("immediate line stopped by break returns -2", -2,
+              feed("PRINT 2", NULL));
+    check_output("break before the first statement",
+                 "Break in line 10\nBreak\n");
 
     reset();
     feed("100 PRINT 1: RETURN", NULL);
     break_after = 1;
-    check_int("break after GOSUB into the program", -2, feed("GOSUB 100", NULL));
+    check_int("break after GOSUB into the program", -2,
+              feed("GOSUB 100", NULL));
     check_output("break after GOSUB into the program", "Break in line 100\n");
 
     reset();
@@ -646,7 +696,8 @@ static const char* nested_line(const char* kind, int depth) {
     size_t len = 0;
     if (strcmp(kind, "if") == 0) {
         for (int i = 0; i < depth; i++) {
-            len += (size_t)snprintf(line + len, sizeof(line) - len, "IF 1 = 1 THEN ");
+            len += (size_t)snprintf(line + len, sizeof(line) - len,
+                                    "IF 1 = 1 THEN ");
         }
         snprintf(line + len, sizeof(line) - len, "PRINT 7");
         return line;
@@ -670,10 +721,13 @@ static void test_nesting_limit(void) {
     static const char* const kinds[] = {"parentheses", "unary", "calls", "if"};
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
         reset();
-        check_int(kinds[i], 0, feed(nested_line(kinds[i], G2BASIC_MAX_NESTING), NULL));
-        check_int(kinds[i], -1, feed(nested_line(kinds[i], G2BASIC_MAX_NESTING + 1), NULL));
-        check_true(strstr(output, "Error: expression too deeply nested\n") != NULL, kinds[i],
-                   output);
+        check_int(kinds[i], 0,
+                  feed(nested_line(kinds[i], G2BASIC_MAX_NESTING), NULL));
+        check_int(kinds[i], -1,
+                  feed(nested_line(kinds[i], G2BASIC_MAX_NESTING + 1), NULL));
+        check_true(
+            strstr(output, "Error: expression too deeply nested\n") != NULL,
+            kinds[i], output);
     }
 }
 
@@ -710,7 +764,8 @@ static void test_allocation_failures(void) {
         output_len = 0;
         feed("PRINT 6 * 7: z = answer()", NULL);
         if (strncmp(output, "42\n", 3) != 0) {
-            check_true(0, "interpreter usable after allocation failure", output);
+            check_true(0, "interpreter usable after allocation failure",
+                       output);
             return;
         }
         if (!exhausted) {
@@ -718,21 +773,22 @@ static void test_allocation_failures(void) {
             break;
         }
     }
-    check_true(needed > 10, "allocation sweep reached the end of the scenario", NULL);
+    check_true(needed > 10, "allocation sweep reached the end of the scenario",
+               NULL);
 
     // Specific failures that must be reported, not ignored.
     reset();
     allocations_left = 0;
     feed("PRINT 1", NULL);
-    check_output("statement buffer allocation failure", "Error: out of memory\n");
+    check_output("statement buffer allocation failure",
+                 "Error: out of memory\n");
 
     reset();
     feed("PRINT 1", NULL);  // Allocates the statement buffer
     output_len = 0;
     allocations_left = 0;
     feed("x1 = 1", NULL);
-    check_output("identifier allocation failure",
-                 "Error: out of memory\n");
+    check_output("identifier allocation failure", "Error: out of memory\n");
 
     reset();
     feed("PRINT 1", NULL);
@@ -754,8 +810,7 @@ static void test_allocation_failures(void) {
     output_len = 0;
     allocations_left = 2;  // Name and loop succeed, the loop's name copy fails
     feed("FOR i = 1 TO 2", NULL);
-    check_output("FOR variable allocation failure",
-                 "Error: out of memory\n");
+    check_output("FOR variable allocation failure", "Error: out of memory\n");
 
     reset();
     feed("100 RETURN", NULL);
@@ -771,12 +826,15 @@ static void test_allocation_failures(void) {
         feed_script("10 PRINT 1\n20 PRINT 2");
         allocations_left = left;
         double result = 0.0;
-        check_int("line store allocation failure", -1, feed("10 PRINT 99", &result));
-        check_int("new line allocation failure", -1, feed("15 PRINT 15", &result));
+        check_int("line store allocation failure", -1,
+                  feed("10 PRINT 99", &result));
+        check_int("new line allocation failure", -1,
+                  feed("15 PRINT 15", &result));
         allocations_left = -1;
         feed("LIST", NULL);
         check_output("program unchanged after allocation failure",
-                     "Error: out of memory\nError: out of memory\n10 PRINT 1\n20 PRINT 2\n");
+                     "Error: out of memory\nError: out of memory\n10 PRINT "
+                     "1\n20 PRINT 2\n");
     }
 
     // Assignments report failure and leave the variable undefined.
@@ -804,7 +862,8 @@ static void test_allocation_failures(void) {
     reset();
     feed("PRINT 1", NULL);
     output_len = 0;
-    allocations_left = 3;  // Name, loop, and loop name succeed; the variable fails
+    allocations_left =
+        3;  // Name, loop, and loop name succeed; the variable fails
     feed("FOR i = 1 TO 2", NULL);
     allocations_left = -1;
     feed("NEXT i", NULL);
@@ -816,9 +875,11 @@ static void test_allocation_failures(void) {
     input_lines = one_value;
     feed("PRINT 1", NULL);
     output_len = 0;
-    allocations_left = 1;  // The INPUT variable name succeeds, the variable fails
+    allocations_left =
+        1;  // The INPUT variable name succeeds, the variable fails
     feed("INPUT v", NULL);
-    check_output("INPUT variable allocation failure", "? Error: out of memory\n");
+    check_output("INPUT variable allocation failure",
+                 "? Error: out of memory\n");
 
     static const char* const two_values[] = {"1, 2", NULL};
     for (long left = 2; left <= 5; left++) {
@@ -836,14 +897,17 @@ static void test_allocation_failures(void) {
 
     reset();
     allocations_left = 0;
-    check_int("function allocation failure", -1, g2basic_register_function("f", 0, fn_answer));
+    check_int("function allocation failure", -1,
+              g2basic_register_function("f", 0, fn_answer));
     allocations_left = 1;
-    check_int("function name allocation failure", -1, g2basic_register_function("f", 0, fn_answer));
+    check_int("function name allocation failure", -1,
+              g2basic_register_function("f", 0, fn_answer));
     allocations_left = -1;
-    check_int("register after failures", 0, g2basic_register_function("f", 0, fn_answer));
+    check_int("register after failures", 0,
+              g2basic_register_function("f", 0, fn_answer));
 }
 
-/*--------------------------------------------------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------*/
 int main(void) {
     test_parse_contract();
     test_program_editing();
@@ -871,4 +935,4 @@ int main(void) {
     printf("PASS: %d checks\n", checks);
     return 0;
 }
-/*--------------------------------------------------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------*/

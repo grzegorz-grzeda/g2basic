@@ -38,6 +38,7 @@ printf '10 FOR I = 1 TO 3\n20 PRINT I\n30 NEXT I\nRUN\n' \
 | --- | --- | --- | --- |
 | `G2BASIC_BUILD_EXAMPLES` | ON | OFF | Build `examples/interactive` |
 | `G2BASIC_BUILD_TESTS` | ON | OFF | Build `tests/test_g2basic.c` and register the tests with CTest |
+| `G2BASIC_STRICT_WARNINGS` | ON | OFF | Compile the library, example, and tests with `-Wall -Wextra -Wpedantic -Werror`. A host may turn it on before `add_subdirectory()`; it then applies only to G2Basic's sources |
 | `G2BASIC_ENABLE_MATH_FUNCTIONS` | ON | OFF | Register the 11 math functions besides `min` and `max` |
 | `G2BASIC_ENABLE_MATH` | ON | OFF | Implement them with libm instead of approximations |
 | `G2BASIC_MAX_NESTING` | 32 | 8 | Maximum nesting per line, which bounds C stack use; see [embedding](embedding.md#constraints-for-embedded-hosts) |
@@ -161,11 +162,18 @@ jump targets. It then starts an endless loop and sends SIGINT to check that
 
 ## Formatting
 
-`.clang-format` is based on the Chromium style with four-space indentation. It
-also contains `LineWidth: 120`, which is not a clang-format option, so
-clang-format currently rejects the file. The code follows the Chromium
-default 80-column limit. Until the file is fixed, check changed code with a
-temporary copy of the configuration without that line.
+`.clang-format` is based on the Chromium style with four-space indentation and
+an 80-column limit, and files end with a newline. All C sources and headers
+follow it, and CI checks them with clang-format 18. CI also builds with Clang,
+which warns about details GCC accepts. Format and check locally:
+
+```bash
+clang-format -i src/*.c src/*.h examples/interactive/*.c tests/*.c
+clang-format --dry-run --Werror src/*.c src/*.h examples/interactive/*.c tests/*.c
+```
+
+Other clang-format versions can disagree on details; when CI and your version
+differ, follow CI.
 
 ## API documentation
 
