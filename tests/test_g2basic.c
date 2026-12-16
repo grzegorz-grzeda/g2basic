@@ -347,7 +347,7 @@ static void test_values_and_expressions(void) {
            "Error: undefined variable 'nope'\nError: expected ')'\n"
            "Error: expected number\nError: expected number\n"
            "Error: Unexpected characters at end\n"
-           "1\nError: Unexpected characters at end\nError: expected number\n");
+           "1Error: expected ',' or ';' in PRINT\nError: expected number\n");
 }
 
 static void test_functions(void) {
@@ -417,9 +417,12 @@ static void test_print(void) {
            "\n\nab c\n12 end\nsemi: colon:\n");
 
     script("PRINT errors",
-           "PRINT \"open\nPRINT 1, \"open\nPRINT ;\nPRINT 1,, 2",
+           "PRINT \"open\nPRINT 1, \"open\nPRINT ;\nPRINT 1,, 2\nPRINT \"a\" 2\nPRINT 1 = 1\n"
+           "10 PRINT 5 x\nRUN",
            "Error: unterminated string\n1 Error: unterminated string\n"
-           "Error: expected number\n1 Error: expected number\n");
+           "Error: expected number\n1 Error: expected number\n"
+           "aError: expected ',' or ';' in PRINT\n1Error: expected ',' or ';' in PRINT\n"
+           "5Error in line 10: expected ',' or ';' in PRINT\n");
 
     reset();
     static char long_text[700];

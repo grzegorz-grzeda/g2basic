@@ -216,6 +216,7 @@ printed as `Error in line N: message`.
 | Message | Cause |
 | --- | --- |
 | `expected number` | A value was expected, including after an operator or for a string literal outside `PRINT` and `INPUT`. |
+| `expected ',' or ';' in PRINT` | Text after a `PRINT` item that is not `,`, `;`, or the end of the statement, as in `PRINT 1 2` or `PRINT 2 ^ 3`. |
 | `unterminated string` | A string literal has no closing `"`. |
 | `INPUT not supported by host` | The host did not set a line reader. |
 | `expected variable name after INPUT`, `expected ';' or ',' after INPUT prompt` | Malformed `INPUT`. |
@@ -230,7 +231,7 @@ printed as `Error in line N: message`.
 | `expression too deeply nested` | More than `G2BASIC_MAX_NESTING` nested parentheses, unary signs, function calls, or `IF ... THEN` statements. |
 | `division by zero` | The divisor is zero. |
 | `expected '('` / `expected ')'` | Unbalanced parentheses or a malformed call. |
-| `Unexpected characters at end` | Extra text after a complete statement, such as `2 ^ 3`. |
+| `Unexpected characters at end` | Extra text after a complete statement, such as `x = 2 ^ 3`. |
 | `expected comparison operator` | `IF` without `=`, `<>`, `<`, `>`, `<=`, or `>=`. |
 | `expected THEN after IF condition` | `IF` without `THEN`. |
 | `GOTO requires a line number`, `GOSUB requires a line number` | The target is not a number. |

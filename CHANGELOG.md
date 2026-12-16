@@ -5,6 +5,15 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.4.1] - 2026-12-16
+
+### Fixed
+- Text after a `PRINT` item that is not `,`, `;`, or the end of the statement,
+  as in `PRINT 1 2` or `PRINT 2 ^ 3`, fails with `expected ',' or ';' in PRINT`
+  right after the items printed so far. It used to print a newline first and
+  then fail with `Unexpected characters at end`, so the error appeared on a
+  line of its own after complete-looking output.
+
 ## [0.4.0] - 2026-12-16
 
 ### Changed

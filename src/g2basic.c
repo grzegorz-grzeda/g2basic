@@ -992,8 +992,13 @@ static double parse_print_statement(Parser* p) {
         p->s = skip_ws(p->s);
         if (*p->s == ',') {
             safe_print(" ");  // Comma separates items with one space
+        } else if (*p->s == '\0') {
+            break;
         } else if (*p->s != ';') {
-            break;  // Anything else is checked by the caller
+            // Report before the newline, so the error follows the printed
+            // items on the same line instead of starting a new one
+            p->err = "expected ',' or ';' in PRINT";
+            return NAN;
         }
         p->s = skip_ws(p->s + 1);
         newline = (*p->s != '\0');  // A trailing separator keeps the line
