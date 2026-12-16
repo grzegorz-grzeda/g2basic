@@ -53,11 +53,23 @@ jobs:
         echo "RUN" >> test.bas
         ./build/examples/interactive/g2basic-interactive < test.bas
         
-    - name: Test nesting limit
-      run: python3 tests/check_nesting.py build/examples/interactive/g2basic-interactive
+    - name: Run tests
+      run: ctest --test-dir build --output-on-failure
 
-    - name: Test terminal features
-      run: python3 tests/check_terminal.py build/examples/interactive/g2basic-interactive
+    - name: Run tests with sanitizers
+      run: |
+        cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+          -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+        cmake --build build-asan -j$(nproc)
+        ctest --test-dir build-asan --output-on-failure
+
+    - name: Report coverage
+      run: |
+        cmake -S . -B build-cov -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="--coverage -O0"
+        cmake --build build-cov -j$(nproc)
+        ctest --test-dir build-cov --output-on-failure
+        cd build-cov/tests/CMakeFiles/test_g2basic.dir
+        gcov -b -o . test_g2basic.c.gcda | grep -A4 "src/g2basic.c'"
 
     - name: Upload executable artifact
       uses: actions/upload-artifact@v4

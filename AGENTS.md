@@ -57,11 +57,12 @@ Use the commands in [development](docs/development.md). For code changes:
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+ctest --test-dir build --output-on-failure
 python3 tests/check_math.py
 ```
 
-Then run the smoke test from [development](docs/development.md#tests) and check
-the affected language cases by hand. For header changes, run `doxygen Doxyfile`;
+Add or update cases in `tests/test_g2basic.c` for every change in behavior,
+then run the smoke test from [development](docs/development.md#tests). For header changes, run `doxygen Doxyfile`;
 it must finish without warnings. For CMake changes, also check an embedded
 build, for example HomeCore's.
 

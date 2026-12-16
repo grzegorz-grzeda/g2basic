@@ -22,6 +22,7 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     set(G2BASIC_MAX_NESTING_DEFAULT 32)
 endif()
 option(G2BASIC_BUILD_EXAMPLES "Build G2Basic examples" ${G2BASIC_BUILD_EXAMPLES_DEFAULT})
+option(G2BASIC_BUILD_TESTS "Build G2Basic tests and register them with CTest" ${G2BASIC_BUILD_EXAMPLES_DEFAULT})
 
 option(G2BASIC_ENABLE_MATH_FUNCTIONS "Register built-in math functions" ${G2BASIC_ENABLE_MATH_FUNCTIONS_DEFAULT})
 
@@ -49,6 +50,11 @@ endif()
 
 if(G2BASIC_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+if(G2BASIC_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
 endif()
 
 # API documentation target, only for standalone builds.

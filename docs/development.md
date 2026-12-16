@@ -37,6 +37,7 @@ printf '10 FOR I = 1 TO 3\n20 PRINT I\n30 NEXT I\nRUN\n' \
 | Option | Standalone default | Embedded default | Effect |
 | --- | --- | --- | --- |
 | `G2BASIC_BUILD_EXAMPLES` | ON | OFF | Build `examples/interactive` |
+| `G2BASIC_BUILD_TESTS` | ON | OFF | Build `tests/test_g2basic.c` and register the tests with CTest |
 | `G2BASIC_ENABLE_MATH_FUNCTIONS` | ON | OFF | Register the 11 math functions besides `min` and `max` |
 | `G2BASIC_ENABLE_MATH` | ON | OFF | Implement them with libm instead of approximations |
 | `G2BASIC_MAX_NESTING` | 32 | 8 | Maximum nesting per line, which bounds C stack use; see [embedding](embedding.md#constraints-for-embedded-hosts) |
@@ -80,8 +81,45 @@ The script compiles both math backends as shared libraries with
 checks domains and extremes, and verifies that the approximation backend does
 not reference libm symbols.
 
-There are no unit tests for the interpreter itself. CI runs a Fibonacci program
-through the interactive example as a smoke test; run the same check locally:
+All interpreter tests run through CTest in a standalone build:
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+| CTest name | Source | Runs when |
+| --- | --- | --- |
+| `unit` | `tests/test_g2basic.c` | Always |
+| `terminal` | `tests/check_terminal.py` | Python 3 is found and examples are built |
+| `nesting` | `tests/check_nesting.py` | As above, and `G2BASIC_MAX_NESTING` is 32 |
+
+`tests/test_g2basic.c` includes `src/g2basic.c` directly, with `calloc` and
+`realloc` replaced by counting versions, and links the selected math backend.
+It feeds lines to `g2basic_parse()` and compares exact output for every
+statement, command, error message, and API callback. It also fails each
+allocation of a sample program in turn and checks that the interpreter stays
+usable. It uses only `min` and `max` among the built-ins, so it passes with all
+three backends. Run it under the sanitizers to also catch leaks, invalid frees,
+and undefined behavior:
+
+```bash
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+cmake --build build-asan
+ctest --test-dir build-asan --output-on-failure
+```
+
+For line and branch coverage of `src/g2basic.c`, build with `--coverage -O0`,
+run CTest, and call `gcov -b` on `test_g2basic.c.gcda` in
+`build/tests/CMakeFiles/test_g2basic.dir`. The unit test alone covers about 99%
+of the lines; the rest are defensive checks that cannot fail, such as
+`parse_identifier()` returning `NULL` for input its callers already checked.
+
+CI runs CTest in a Release build, again with the sanitizers, and once more
+with coverage, printing the summary.
+
+CI also runs a Fibonacci program through the interactive example as a smoke
+test; run the same check locally:
 
 ```bash
 printf '10 n = 10\n20 x = 0\n30 y = 1\n40 FOR i = 1 TO n\n50 z = x + y\n60 x = y\n70 y = z\n80 PRINT z\n90 NEXT i\nRUN\n' \
@@ -98,8 +136,8 @@ python3 tests/check_nesting.py
 This drives the interactive example (a standalone build, limit 32). It checks
 that parentheses, unary signs, function calls, and `IF ... THEN` statements
 each nest exactly `G2BASIC_MAX_NESTING` levels, and that one level deeper fails
-with `expression too deeply nested` while the interpreter keeps working. CI
-runs it after the smoke test.
+with `expression too deeply nested` while the interpreter keeps working. CTest
+runs it as `nesting`.
 
 ```bash
 python3 tests/check_terminal.py
@@ -109,8 +147,8 @@ This also drives the interactive example. It compares exact output for string
 literals and `,`/`;` in `PRINT`, `:` separators with jumps that land mid-line,
 `REM`, `INPUT` prompts and retries, runtime errors inside `PRINT`, and missing
 jump targets. It then starts an endless loop and sends SIGINT to check that
-`Break in line N` stops it and the interpreter keeps working. CI runs it after
-the nesting test. For behavior changes, also check the affected cases in the
+`Break in line N` stops it and the interpreter keeps working. CTest runs it as
+`terminal`. For behavior changes, also check the affected cases in the
 [language reference](language.md) by hand.
 
 ## Formatting

@@ -196,7 +196,7 @@ The build configuration selects which functions exist; see
 | `log(x)`, `log10(x)` | 1 | Natural and base-10 logarithm; NaN for `x <= 0` |
 | `exp(x)` | 1 | `e` to the power `x` |
 | `floor(x)`, `ceil(x)` | 1 | Round down or up |
-| `min(...)`, `max(...)` | 0 to 8 | Smallest or largest argument; 0 with no arguments |
+| `min(...)`, `max(...)` | 0 to 8 | Smallest or largest argument. With no arguments: NaN when the math functions are enabled, 0 when they are not |
 
 `min` and `max` are always available. The others require
 `G2BASIC_ENABLE_MATH_FUNCTIONS`. Without libm, they use approximations with

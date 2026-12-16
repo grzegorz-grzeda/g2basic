@@ -71,7 +71,8 @@ change the affected code, not in unrelated changes.
 
 - Code must compile without warnings with `-Wall -Wextra -Wpedantic`, both as
   part of the library and in tests.
-- Run `python3 tests/check_math.py` after changing a math backend, and the
-  smoke test in [development](development.md#tests) after interpreter changes.
+- Run `python3 tests/check_math.py` after changing a math backend, and CTest
+  and the smoke test in [development](development.md#tests) after interpreter
+  changes.
 - Run `doxygen Doxyfile` after changing a header; it must finish without
   warnings.
