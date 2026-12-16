@@ -123,20 +123,20 @@ void g2basic_set_break_check(int (*should_break)(void));
  *
  * @param name      Name used in BASIC; the string is copied. Names are
  *                  case-sensitive, and the built-in functions are lowercase
- *                  (`sqrt`). The name must be a valid identifier (a letter or
- *                  underscore, then letters, digits, or underscores) to be
- *                  callable; this is not validated. Must not be `NULL`.
+ *                  (`sqrt`). It must be a valid identifier: a letter or
+ *                  underscore, then letters, digits, or underscores.
  * @param arg_count Required number of arguments from 0 to 8, or -1 to accept
  *                  any number up to 8. A call with a different count fails
  *                  with the error "function 'name' expects N arguments,
  *                  got M".
  * @param func_ptr  Implementation. It receives the evaluated arguments and
- *                  their count and returns the result. Must not be `NULL`;
- *                  this is not checked.
+ *                  their count and returns the result.
  *
  * @retval 0  The function is registered.
- * @retval -1 The name is already registered (built-in functions included), or
- *            memory allocation failed. An existing function is never replaced.
+ * @retval -1 @p name or @p func_ptr is `NULL`, the name is not a valid
+ *            identifier or is already registered (built-in functions
+ *            included), @p arg_count is outside -1 to 8, or memory allocation
+ *            failed. An existing function is never replaced.
  *
  * @code
  * static double square(double args[], int count) {
@@ -178,28 +178,33 @@ int g2basic_register_function(const char* name,
  *
  * `RUN` executes the stored lines in line-number order. A runtime error stops
  * the program and is reported through the text callback as
- * `Error in line N: message`; g2basic_parse() still returns 3. The break
- * check set by g2basic_set_break_check() can stop it between statements.
+ * `Error in line N: message`, and g2basic_parse() returns -2. The break check
+ * set by g2basic_set_break_check() can stop it between statements, with the
+ * same return value. An immediate line that jumps into the stored program
+ * with `GOTO` or `GOSUB` behaves the same way.
  *
  * @param input      NUL-terminated line without a line terminator. It is not
- *                   modified or retained.
- * @param[out] result Must not be `NULL`. Receives the statement's value for
- *                   return value 0 (the value of an expression or assignment,
- *                   otherwise 0), the line number for 1 and 2, and 0 for 3.
- *                   Unchanged for -1.
- * @param[out] error Must not be `NULL`. Set only on failure, so initialize the
+ *                   modified or retained. `NULL` fails with `no input`.
+ * @param[out] result Receives the statement's value for return value 0 (the
+ *                   value of the last expression or assignment, otherwise 0),
+ *                   the line number for 1 and 2, and 0 for 3. Unchanged for -1
+ *                   and -2. May be `NULL`.
+ * @param[out] error Set only for return value -1, so initialize the
  *                   pointed-to value to `NULL` before the call. The message is
  *                   static and must not be freed. Some messages are rewritten
- *                   by the next call. It is not set when the line number is
- *                   out of range.
+ *                   by the next call. May be `NULL`.
  *
  * @retval 0  An immediate statement ran successfully.
  * @retval 1  A program line was deleted, or did not exist.
  * @retval 2  A program line was stored.
  * @retval 3  `LIST`, `RUN`, or `NEW` ran.
  * @retval -1 The immediate line failed, the line number is outside 0 to
- *            65535, or a program line could not be stored because memory ran
- *            out (`out of memory`; the program is unchanged).
+ *            65535 (`line number out of range`), or a program line could not
+ *            be stored because memory ran out (`out of memory`; the program
+ *            is unchanged). @p error holds the message.
+ * @retval -2 A runtime error stopped the stored program, or a break stopped
+ *            the program or the immediate line. The message was already
+ *            printed through the text callback, and @p error is not set.
  *
  * @code
  * double result;
@@ -210,7 +215,7 @@ int g2basic_register_function(const char* name,
  * g2basic_parse("30 NEXT I", &result, &error);          // 2: stored
  * g2basic_parse("RUN", &result, &error);                // 3: prints 1, 2, 3
  *
- * if (g2basic_parse("y = undefined_name", &result, &error) < 0) {
+ * if (g2basic_parse("y = undefined_name", &result, &error) == -1) {
  *     printf("Error: %s\n", error);  // undefined variable 'undefined_name'
  * }
  * @endcode

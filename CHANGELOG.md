@@ -5,6 +5,28 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.4.0] - 2026-12-16
+
+### Changed
+- **Breaking:** `g2basic_parse()` returns -2 when a running program stops on a
+  runtime error or a break, for `RUN` and for an immediate line that jumps into
+  the program, and when a break stops an immediate line. It returned 3 (`RUN`)
+  or 0 (immediate line), so hosts could not tell that the program failed. -2
+  does not set `error`: a host that prints `error` for every negative return
+  value must check for -1 instead.
+- A program stopped by an error or a break leaves no FOR loops or GOSUB
+  returns behind, so a later `RETURN` at the prompt fails with
+  `RETURN without matching GOSUB` instead of jumping back into it.
+- **Breaking:** `g2basic_register_function()` rejects a `NULL` name or
+  function, a name that is not a valid identifier, and an argument count
+  outside -1 to 8, returning -1. Such functions were registered before but
+  could not be called correctly.
+
+### Fixed
+- A line number outside 0 to 65535 sets the error `line number out of range`.
+- `g2basic_parse()` accepts `NULL` for `result` and `error`, and fails with
+  `no input` for a `NULL` line, instead of crashing.
+
 ## [0.3.1] - 2026-12-16
 
 ### Fixed

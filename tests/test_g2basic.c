@@ -247,16 +247,55 @@ static void test_parse_contract(void) {
     const char* error = NULL;
     result = 99.0;
     check_int("line number too large", -1, g2basic_parse("65536 PRINT 1", &result, &error));
-    check_true(error == NULL, "out-of-range line sets no error", NULL);
+    check_true(error != NULL && strcmp(error, "line number out of range") == 0,
+               "out-of-range line sets the error", error);
     check_double("out-of-range line keeps result", 99.0, result);
+    error = NULL;
+    check_int("huge line number", -1,
+              g2basic_parse("99999999999999999999999 PRINT 1", &result, &error));
+    check_true(error != NULL, "huge line number sets the error", NULL);
+
+    check_int("NULL result and error", 0, g2basic_parse("z = 3", NULL, NULL));
+    check_int("NULL error on failure", -1, g2basic_parse("PRINT nope", NULL, NULL));
+    error = NULL;
+    check_int("NULL input", -1, g2basic_parse(NULL, &result, &error));
+    check_true(error != NULL && strcmp(error, "no input") == 0, "NULL input error", error);
+    output_len = 0;
 
     check_int("command returns 3", 3, feed("LIST", &result));
     check_double("command result", 0.0, result);
     check_int("empty line succeeds", 0, feed("   ", &result));
     check_int("error returns -1", -1, feed("y = nope", &result));
-    check_int("RUN returns 3 on failure", 3, feed("NEW", NULL));
+    check_int("NEW returns 3", 3, feed("NEW", NULL));
+    check_int("RUN of a good program returns 3", 3, feed("RUN", NULL));
     feed("10 y = nope", NULL);
-    check_int("RUN returns 3 on failure", 3, feed("RUN", NULL));
+    error = NULL;
+    result = 99.0;
+    check_int("RUN returns -2 on failure", -2, g2basic_parse("RUN", &result, &error));
+    check_true(error == NULL, "RUN failure sets no error", NULL);
+    check_double("RUN failure keeps result", 99.0, result);
+    check_int("immediate jump into a failing program returns -2", -2, feed("GOTO 10", NULL));
+    check_int("immediate error before the jump returns -1", -1, feed("GOTO 11", NULL));
+
+    reset();
+    feed_script("100 RETURN\n200 y = nope\n300 END\n400 INPUT a\n500 GOSUB 200");
+    check_int("GOSUB into a failing line returns -2", -2, feed("GOSUB 200", NULL));
+    check_int("failure after RETURN to the immediate line returns -1", -1,
+              feed("GOSUB 100: PRINT nope", NULL));
+    check_int("INPUT interrupted in the program returns -2", -2, feed("GOTO 400", NULL));
+    check_int("INPUT interrupted at the prompt returns -1", -1, feed("INPUT a", NULL));
+    check_int("GOTO to END returns 0", 0, feed("GOTO 300", NULL));
+    check_int("failed program leaves no GOSUB return", -2, feed("GOTO 500", NULL));
+    output_len = 0;
+    check_int("RETURN after a failed program", -1, feed("RETURN", NULL));
+    check_output("RETURN after a failed program", "Error: RETURN without matching GOSUB\n");
+    feed_script("10 GOSUB 100: y = nope\n100 RETURN");
+    feed("FOR i = 1 TO 2", NULL);
+    check_int("failed RUN", -2, feed("RUN", NULL));
+    output_len = 0;
+    feed_script("RETURN\nNEXT i");
+    check_output("failed RUN leaves no loops or returns",
+                 "Error: RETURN without matching GOSUB\nError: NEXT without matching FOR\n");
 }
 
 static void test_program_editing(void) {
@@ -318,6 +357,14 @@ static void test_functions(void) {
     check_int("register NaN function", 0, g2basic_register_function("nan_", 0, fn_nan));
     check_int("duplicate custom name", -1, g2basic_register_function("answer", 1, fn_sum));
     check_int("built-in name is taken", -1, g2basic_register_function("min", 2, fn_sum));
+    check_int("NULL name", -1, g2basic_register_function(NULL, 0, fn_sum));
+    check_int("NULL function", -1, g2basic_register_function("f", 0, NULL));
+    check_int("empty name", -1, g2basic_register_function("", 0, fn_sum));
+    check_int("name starting with a digit", -1, g2basic_register_function("1f", 0, fn_sum));
+    check_int("name with a space", -1, g2basic_register_function("f g", 0, fn_sum));
+    check_int("argument count below -1", -1, g2basic_register_function("f", -2, fn_sum));
+    check_int("argument count above 8", -1, g2basic_register_function("f", 9, fn_sum));
+    check_int("argument count 8", 0, g2basic_register_function("_f8", 8, fn_sum));
     feed_script("PRINT answer(), sum(), sum(1, 2, 3, 4, 5, 6, 7, 8)\n"
                 "PRINT min(3, 1, 2), max(3, 1, 2), min(5), max(-5), min(), max()\n"
                 "PRINT answer(1)\nPRINT sum(1, 2, 3, 4, 5, 6, 7, 8, 9)\n"
@@ -561,8 +608,16 @@ static void test_break(void) {
 
     reset();
     break_after = 0;
-    feed_script("10 PRINT 1\nRUN\nPRINT 2");
+    feed("10 PRINT 1", NULL);
+    check_int("RUN stopped by break returns -2", -2, feed("RUN", NULL));
+    check_int("immediate line stopped by break returns -2", -2, feed("PRINT 2", NULL));
     check_output("break before the first statement", "Break in line 10\nBreak\n");
+
+    reset();
+    feed("100 PRINT 1: RETURN", NULL);
+    break_after = 1;
+    check_int("break after GOSUB into the program", -2, feed("GOSUB 100", NULL));
+    check_output("break after GOSUB into the program", "Break in line 100\n");
 
     reset();
     feed_script("10 FOR i = 1 TO 3: NEXT i\nRUN");

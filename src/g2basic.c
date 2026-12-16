@@ -668,6 +668,15 @@ static Function* find_function(const char* name) {
 int g2basic_register_function(const char* name,
                               int arg_count,
                               double (*func_ptr)(double[], int)) {
+    if (name == NULL || func_ptr == NULL || arg_count < -1 ||
+        arg_count > MAX_FUNC_ARGS || !is_alpha_or_underscore(name[0])) {
+        return -1;
+    }
+    for (const char* c = name; *c != '\0'; c++) {
+        if (!is_alnum_or_underscore(*c)) {
+            return -1;
+        }
+    }
     if (find_function(name) != NULL) {
         return -1;
     }
@@ -916,25 +925,33 @@ static bool is_keyword(const char* input, const char* command) {
             (isspace((unsigned char)p[cmd_len]) || p[cmd_len] == '\0'));
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-static bool handle_basic_command(const char* input) {
+/* Run LIST, RUN, or NEW. Returns 0 when the line is not a command, 3 when the
+ * command ran, or -2 when RUN stopped on an error or break. */
+static int handle_basic_command(const char* input) {
     const char* p = skip_ws(input);
 
     if (is_keyword(p, "LIST")) {
         list_program();
-        return true;
+        return 3;
     }
 
     if (is_keyword(p, "RUN")) {
-        run_program();
-        return true;
+        if (run_program() != 0) {
+            // Forget loops and subroutine calls of the stopped program, so a
+            // later NEXT or RETURN cannot jump back into it.
+            clear_all_for_loops();
+            clear_all_gosub_stack();
+            return -2;
+        }
+        return 3;
     }
 
     if (is_keyword(p, "NEW")) {
         clear_program();
-        return true;
+        return 3;
     }
 
-    return false;
+    return 0;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
 /* Parse a string literal at p->s, which must point at '"'. Sets *text and *len
@@ -1786,15 +1803,28 @@ static int g2basic_eval(const char* expr, double* result, const char** error) {
  * @copydetails g2basic_parse()
  */
 int g2basic_parse(const char* input, double* result, const char** error) {
-    const char* p = input;
+    double unused_result = 0.0;
+    const char* unused_error = NULL;
+    if (result == NULL) {
+        result = &unused_result;
+    }
+    if (error == NULL) {
+        error = &unused_error;
+    }
+    if (input == NULL) {
+        *error = "no input";
+        return -1;
+    }
 
-    while (isspace((unsigned char)*p))
-        p++;
+    const char* p = skip_ws(input);
 
     // Check for special BASIC commands first
-    if (handle_basic_command(input)) {
-        *result = 0;
-        return 3;  // Special command executed
+    int command = handle_basic_command(p);
+    if (command != 0) {
+        if (command > 0) {
+            *result = 0;
+        }
+        return command;
     }
 
     // Check if line starts with a number (line number)
@@ -1804,41 +1834,43 @@ int g2basic_parse(const char* input, double* result, const char** error) {
         long line_num = strtol(p, &endptr, 10);
 
         if (line_num < 0 || line_num > 65535) {
-            return -1;  // Invalid line number
+            *error = "line number out of range";
+            return -1;
         }
 
-        p = endptr;
-
-        // Skip whitespace after line number
-        while (isspace((unsigned char)*p))
-            p++;
+        p = skip_ws(endptr);
 
         if (*p == '\0') {
             // Just a line number - delete the line
             delete_program_line((int)line_num);
             *result = line_num;
             return 1;  // Line deleted
-        } else {
-            // Line number followed by statement - store the line
-            if (!insert_program_line((int)line_num, p)) {
-                *error = "out of memory";
-                return -1;
-            }
-            *result = line_num;
-            return 2;  // Line stored
         }
-    } else {
-        // No line number - run the line immediately. It may jump into the
-        // stored program, which then runs like after RUN.
-        ProgramLine immediate = {.line_number = IMMEDIATE_LINE_NUMBER,
-                                 .text = (char*)input,
-                                 .next = NULL};
-        double last_value = 0.0;
-        if (execute_from(&immediate, 0, &immediate, &last_value, error) < 0) {
+
+        // Line number followed by statement - store the line
+        if (!insert_program_line((int)line_num, p)) {
+            *error = "out of memory";
             return -1;
         }
-        *result = last_value;
-        return 0;
+        *result = line_num;
+        return 2;  // Line stored
     }
+
+    // No line number - run the line immediately. It may jump into the stored
+    // program, which then runs like after RUN.
+    ProgramLine immediate = {
+        .line_number = IMMEDIATE_LINE_NUMBER, .text = (char*)p, .next = NULL};
+    double last_value = 0.0;
+    int status = execute_from(&immediate, 0, &immediate, &last_value, error);
+    if (status > 0) {
+        clear_all_for_loops();  // As after a failed RUN
+        clear_all_gosub_stack();
+        return -2;
+    }
+    if (status < 0) {
+        return -1;
+    }
+    *result = last_value;
+    return 0;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/

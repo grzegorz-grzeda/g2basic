@@ -47,8 +47,8 @@ void run_line(const char* line) {
     double result;
     const char* error = NULL;
 
-    if (g2basic_parse(line, &result, &error) < 0) {
-        printf("Error: %s\n", error ? error : "invalid line number");
+    if (g2basic_parse(line, &result, &error) == -1) {
+        printf("Error: %s\n", error);
     }
 }
 
@@ -77,18 +77,21 @@ There is no shutdown function. Memory is released only by the next
 | 1 | Line deleted (or did not exist) | Line number |
 | 2 | Line stored | Line number |
 | 3 | `LIST`, `RUN`, or `NEW` ran | 0 |
-| -1 | Error | Unchanged |
+| -1 | Error in the line itself; `error` holds the message | Unchanged |
+| -2 | A runtime error stopped the stored program, or a break stopped the program or the immediate line | Unchanged |
 
-- `result` and `error` must not be `NULL`; several paths write through them
-  unconditionally.
-- `error` is written only on failure. Set it to `NULL` before each call, as
-  above. It is not set when a line number is outside 0 to 65535.
+- `result` and `error` may be `NULL` when you do not need them. A `NULL`
+  `input` fails with `no input`.
+- `error` is written only for -1. Set it to `NULL` before each call, as above.
 - Error strings are static. Some are rebuilt by the next call, so copy a message
   if you need it later. Never free them.
-- `RUN` reports runtime errors through the output callback, not through the
-  return value, which is 3 even when the program failed. The same holds for an
-  immediate line that jumps into the stored program with `GOTO` or `GOSUB`:
-  errors in stored lines are printed, and the return value is 0.
+- A program that stops on a runtime error or a break prints
+  `Error in line N: message` or `Break in line N` through the output callback
+  and returns -2 without setting `error`. This applies to `RUN` and to an
+  immediate line that jumps into the stored program with `GOTO` or `GOSUB`. A
+  break in the immediate line itself prints `Break` and also returns -2. After
+  -2, the FOR and GOSUB stacks are empty, so a later `NEXT` or `RETURN` cannot
+  continue the stopped program.
 - Pass lines without the line terminator. A trailing newline is stored as part
   of a program line and printed again by `LIST`.
 
@@ -166,9 +169,10 @@ g2basic_register_function("clamp", 3, clamp);  // BASIC: PRINT clamp(x, 0, 10)
 
 - `arg_count` is the exact number of arguments (0 to 8), or -1 for any number
   up to 8. Calls with the wrong count fail before your function runs.
-- Names are copied and case-sensitive. They must be valid identifiers to be
-  callable; this is not validated.
-- Registration returns -1 if the name exists. Built-ins cannot be replaced.
+- Names are copied and case-sensitive, and must be valid identifiers.
+- Registration returns -1 for a `NULL` name or function, a name that is not an
+  identifier or is already registered, an `arg_count` outside -1 to 8, or when
+  memory runs out. Built-ins cannot be replaced.
 - There is no error channel. A NaN result is an ordinary value, and a variable
   assigned NaN then reads as undefined.
 
