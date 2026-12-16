@@ -115,7 +115,6 @@ These are current behaviors, documented so hosts can plan for them:
 - `g2basic_parse()` writes through `result` and `error` without checking for
   `NULL`, and leaves `error` unset for out-of-range line numbers.
 - `RUN` reports failure only through output; its return value is always 3.
-- Allocation failures when storing a line or assigning a variable are ignored.
 - The no-math backend still registers `min` and `max`.
 - CMake's `add_compile_options(... -Werror)` call comes after the library
   target is created, so it applies only to the example, not to the library.

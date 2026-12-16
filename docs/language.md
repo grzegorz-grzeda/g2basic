@@ -221,6 +221,7 @@ printed as `Error in line N: message`.
 | `expected variable name after INPUT`, `expected ';' or ',' after INPUT prompt` | Malformed `INPUT`. |
 | `too many INPUT variables` | More than 8 variables in one `INPUT`. |
 | `input interrupted` | The host's line reader failed, for example on Ctrl-C or end of input. |
+| `out of memory` | Storing a line, creating a variable, or running a statement needed memory that was not available. |
 | `line N not found` | `GOTO`, `GOSUB`, `THEN`, or `RETURN` targets a missing line. |
 | `undefined variable 'name'` | The variable was never assigned, or holds NaN. |
 | `unknown function 'name'` | No function with that exact name is registered. |

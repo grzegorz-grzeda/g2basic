@@ -674,7 +674,7 @@ static void test_allocation_failures(void) {
     allocations_left = 0;
     feed("x1 = 1", NULL);
     check_output("identifier allocation failure",
-                 "Error: failed to parse variable name or memory allocation failed\n");
+                 "Error: out of memory\n");
 
     reset();
     feed("PRINT 1", NULL);
@@ -682,14 +682,14 @@ static void test_allocation_failures(void) {
     allocations_left = 0;
     feed("PRINT abc", NULL);
     check_output("identifier allocation failure in an expression",
-                 "Error: failed to parse identifier or memory allocation failed\n");
+                 "Error: out of memory\n");
 
     reset();
     feed("PRINT 1", NULL);
     output_len = 0;
     allocations_left = 1;  // The FOR variable name succeeds, the loop fails
     feed("FOR i = 1 TO 2", NULL);
-    check_output("FOR allocation failure", "Error: memory allocation failed for FOR loop\n");
+    check_output("FOR allocation failure", "Error: out of memory\n");
 
     reset();
     feed("PRINT 1", NULL);
@@ -697,7 +697,7 @@ static void test_allocation_failures(void) {
     allocations_left = 2;  // Name and loop succeed, the loop's name copy fails
     feed("FOR i = 1 TO 2", NULL);
     check_output("FOR variable allocation failure",
-                 "Error: memory allocation failed for FOR loop variable\n");
+                 "Error: out of memory\n");
 
     reset();
     feed("100 RETURN", NULL);
@@ -705,7 +705,76 @@ static void test_allocation_failures(void) {
     output_len = 0;
     allocations_left = 0;
     feed("GOSUB 100", NULL);
-    check_output("GOSUB allocation failure", "Error: memory allocation failed for GOSUB stack\n");
+    check_output("GOSUB allocation failure", "Error: out of memory\n");
+
+    // Storing or replacing a line never loses the old line.
+    for (long left = 0; left <= 1; left++) {
+        reset();
+        feed_script("10 PRINT 1\n20 PRINT 2");
+        allocations_left = left;
+        double result = 0.0;
+        check_int("line store allocation failure", -1, feed("10 PRINT 99", &result));
+        check_int("new line allocation failure", -1, feed("15 PRINT 15", &result));
+        allocations_left = -1;
+        feed("LIST", NULL);
+        check_output("program unchanged after allocation failure",
+                     "Error: out of memory\nError: out of memory\n10 PRINT 1\n20 PRINT 2\n");
+    }
+
+    // Assignments report failure and leave the variable undefined.
+    for (long left = 1; left <= 2; left++) {
+        reset();
+        feed("PRINT 1", NULL);
+        output_len = 0;
+        allocations_left = left;  // The identifier copy succeeds
+        check_int("assignment allocation failure", -1, feed("x = 5", NULL));
+        allocations_left = -1;
+        feed("PRINT x", NULL);
+        check_output("variable not created",
+                     "Error: out of memory\nError: undefined variable 'x'\n");
+    }
+    reset();
+    feed("x = 1: PRINT 1", NULL);
+    output_len = 0;
+    allocations_left = 1;  // Only the identifier copy: x already exists
+    check_int("assignment to an existing variable needs no new memory", 0,
+              feed("x = 5", NULL));
+    allocations_left = -1;
+    feed("PRINT x", NULL);
+    check_output("existing variable assigned", "5\n");
+
+    reset();
+    feed("PRINT 1", NULL);
+    output_len = 0;
+    allocations_left = 3;  // Name, loop, and loop name succeed; the variable fails
+    feed("FOR i = 1 TO 2", NULL);
+    allocations_left = -1;
+    feed("NEXT i", NULL);
+    check_output("FOR variable failure pushes no loop",
+                 "Error: out of memory\nError: NEXT without matching FOR\n");
+
+    static const char* const one_value[] = {"7", NULL};
+    reset();
+    input_lines = one_value;
+    feed("PRINT 1", NULL);
+    output_len = 0;
+    allocations_left = 1;  // The INPUT variable name succeeds, the variable fails
+    feed("INPUT v", NULL);
+    check_output("INPUT variable allocation failure", "? Error: out of memory\n");
+
+    static const char* const two_values[] = {"1, 2", NULL};
+    for (long left = 2; left <= 5; left++) {
+        reset();
+        input_lines = two_values;
+        feed("PRINT 1", NULL);
+        output_len = 0;
+        allocations_left = left;  // Both names succeed, p or q fails
+        feed("INPUT p, q", NULL);
+        allocations_left = -1;
+        feed("PRINT p", NULL);
+        check_output("failed INPUT assigns none of its variables",
+                     "? Error: out of memory\nError: undefined variable 'p'\n");
+    }
 
     reset();
     allocations_left = 0;

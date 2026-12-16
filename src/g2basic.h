@@ -197,8 +197,9 @@ int g2basic_register_function(const char* name,
  * @retval 1  A program line was deleted, or did not exist.
  * @retval 2  A program line was stored.
  * @retval 3  `LIST`, `RUN`, or `NEW` ran.
- * @retval -1 The immediate statement failed, or the line number is outside
- *            0 to 65535.
+ * @retval -1 The immediate line failed, the line number is outside 0 to
+ *            65535, or a program line could not be stored because memory ran
+ *            out (`out of memory`; the program is unchanged).
  *
  * @code
  * double result;

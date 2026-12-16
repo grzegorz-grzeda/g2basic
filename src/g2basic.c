@@ -459,32 +459,35 @@ static double get_variable(const char* name) {
     return NAN;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-static void set_variable(const char* name, double value) {
+/* Assign a variable, creating it if needed. Returns false, leaving all
+ * variables unchanged, when a new variable cannot be allocated. */
+static bool set_variable(const char* name, double value) {
     Variable* current = variables_head;
     while (current != NULL) {
         if (strcmp(current->name, name) == 0) {
             current->value = value;
-            return;
+            return true;
         }
         current = current->next;
     }
 
     Variable* new_var = (Variable*)calloc(1, sizeof(Variable));
     if (new_var == NULL) {
-        return;
+        return false;
     }
 
     // Allocate memory for name
     new_var->name = (char*)calloc(strlen(name) + 1, sizeof(char));
     if (new_var->name == NULL) {
         free(new_var);
-        return;  // Memory allocation failed
+        return false;
     }
 
     strcpy(new_var->name, name);
     new_var->value = value;
     new_var->next = variables_head;  // Insert at head
     variables_head = new_var;
+    return true;
 }
 
 /*--------------------------------------------------------------------------------------------------------------------*/
@@ -612,47 +615,36 @@ static ProgramLine* find_program_line(int line_number) {
     return NULL;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-static void insert_program_line_sorted(int line_number, const char* text) {
-    ProgramLine* existing = find_program_line(line_number);
-    if (existing != NULL) {
-        if (existing == program_head) {
-            program_head = existing->next;
-        } else {
-            ProgramLine* prev = program_head;
-            while (prev->next != existing) {
-                prev = prev->next;
-            }
-            prev->next = existing->next;
-        }
-        free(existing->text);
-        free(existing);
-    }
-
+/* Store a program line, replacing any line with the same number. Returns
+ * false, leaving the program unchanged, when memory runs out. */
+static bool insert_program_line_sorted(int line_number, const char* text) {
     ProgramLine* new_line = (ProgramLine*)calloc(1, sizeof(ProgramLine));
     if (new_line == NULL) {
-        return;
+        return false;
     }
-
     new_line->line_number = line_number;
     new_line->text = (char*)calloc(strlen(text) + 1, sizeof(char));
     if (new_line->text == NULL) {
         free(new_line);
-        return;
+        return false;
     }
     strcpy(new_line->text, text);
 
-    if (program_head == NULL || program_head->line_number > line_number) {
-        new_line->next = program_head;
-        program_head = new_line;
-    } else {
-        ProgramLine* current = program_head;
-        while (current->next != NULL &&
-               current->next->line_number < line_number) {
-            current = current->next;
-        }
-        new_line->next = current->next;
-        current->next = new_line;
+    // Find the link that points at the first line not below line_number
+    ProgramLine** link = &program_head;
+    while (*link != NULL && (*link)->line_number < line_number) {
+        link = &(*link)->next;
     }
+    if (*link != NULL && (*link)->line_number == line_number) {
+        ProgramLine* existing = *link;
+        new_line->next = existing->next;
+        free(existing->text);
+        free(existing);
+    } else {
+        new_line->next = *link;
+    }
+    *link = new_line;
+    return true;
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
 static Function* find_function(const char* name) {
@@ -734,8 +726,8 @@ static void list_program(void) {
     }
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
-static void insert_program_line(int line_number, const char* text) {
-    insert_program_line_sorted(line_number, text);
+static bool insert_program_line(int line_number, const char* text) {
+    return insert_program_line_sorted(line_number, text);
 }
 /*--------------------------------------------------------------------------------------------------------------------*/
 static bool is_keyword(const char* input, const char* command);
@@ -1122,7 +1114,7 @@ static double parse_for_statement(Parser* p) {
 
     char* var_name = parse_identifier(p);
     if (var_name == NULL) {
-        p->err = "failed to parse variable name or memory allocation failed";
+        p->err = "out of memory";
         return NAN;
     }
 
@@ -1176,7 +1168,7 @@ static double parse_for_statement(Parser* p) {
     // Create new FOR loop node
     ForLoop* loop = (ForLoop*)calloc(1, sizeof(ForLoop));
     if (loop == NULL) {
-        p->err = "memory allocation failed for FOR loop";
+        p->err = "out of memory";
         free(var_name);
         return NAN;
     }
@@ -1184,7 +1176,7 @@ static double parse_for_statement(Parser* p) {
     // Allocate memory for variable name
     loop->var_name = (char*)calloc(strlen(var_name) + 1, sizeof(char));
     if (loop->var_name == NULL) {
-        p->err = "memory allocation failed for FOR loop variable";
+        p->err = "out of memory";
         free(loop);
         free(var_name);
         return NAN;
@@ -1199,12 +1191,18 @@ static double parse_for_statement(Parser* p) {
         current_line_index;  // Use current executing line number
     loop->for_stmt_index = current_stmt_index;
 
+    // Set the loop variable to start value
+    if (!set_variable(var_name, start_val)) {
+        p->err = "out of memory";
+        free(loop->var_name);
+        free(loop);
+        free(var_name);
+        return NAN;
+    }
+
     // Push to head of linked list (stack behavior)
     loop->next = for_stack_head;
     for_stack_head = loop;
-
-    // Set the loop variable to start value
-    set_variable(var_name, start_val);
 
     // Free the temporary variable name since we've copied it
     free(var_name);
@@ -1220,7 +1218,7 @@ static double parse_next_statement(Parser* p) {
 
     char* var_name = parse_identifier(p);
     if (var_name == NULL) {
-        p->err = "failed to parse variable name or memory allocation failed";
+        p->err = "out of memory";
         return NAN;
     }
 
@@ -1258,7 +1256,7 @@ static double parse_next_statement(Parser* p) {
 
     if (continue_loop) {
         // Update variable and jump back to the line AFTER the FOR statement
-        set_variable(var_name, current_val);
+        (void)set_variable(var_name, current_val);  // Exists: cannot fail
 
         // Continue with the statement after FOR; the executor moves on to
         // the next line when FOR was the last statement of its line
@@ -1298,7 +1296,7 @@ static double parse_gosub_statement(Parser* p) {
     GosubStackEntry* entry =
         (GosubStackEntry*)calloc(1, sizeof(GosubStackEntry));
     if (entry == NULL) {
-        p->err = "memory allocation failed for GOSUB stack";
+        p->err = "out of memory";
         return NAN;
     }
 
@@ -1404,8 +1402,7 @@ static double parse_input_statement(Parser* p) {
         }
         names[count] = parse_identifier(p);
         if (names[count] == NULL) {
-            p->err =
-                "failed to parse variable name or memory allocation failed";
+            p->err = "out of memory";
             break;
         }
         count++;
@@ -1431,8 +1428,16 @@ static double parse_input_statement(Parser* p) {
         buffer[sizeof(buffer) - 1] = '\0';
         buffer[strcspn(buffer, "\r\n")] = '\0';
         if (parse_input_values(buffer, values, count)) {
-            for (int i = 0; i < count; i++) {
-                set_variable(names[i], values[i]);
+            // Create missing variables first, as undefined (NaN), so a
+            // failure assigns none of them; then assign, which cannot fail.
+            for (int i = 0; i < count && p->err == NULL; i++) {
+                if (isnan(get_variable(names[i])) &&
+                    !set_variable(names[i], NAN)) {
+                    p->err = "out of memory";
+                }
+            }
+            for (int i = 0; i < count && p->err == NULL; i++) {
+                (void)set_variable(names[i], values[i]);
             }
             break;
         }
@@ -1500,7 +1505,7 @@ static double parse_variable(Parser* p) {
 
     char* var_name = parse_identifier(p);
     if (var_name == NULL) {
-        p->err = "failed to parse variable name or memory allocation failed";
+        p->err = "out of memory";
         return NAN;
     }
 
@@ -1607,7 +1612,7 @@ static double parse_factor(Parser* p) {
         const char* start = p->s;
         char* identifier = parse_identifier(p);
         if (identifier == NULL) {
-            p->err = "failed to parse identifier or memory allocation failed";
+            p->err = "out of memory";
             return NAN;
         }
         p->s = skip_ws(p->s);
@@ -1684,8 +1689,7 @@ static double parse_statement(Parser* p) {
     if (is_alpha_or_underscore(*p->s)) {
         char* var_name = parse_identifier(p);
         if (var_name == NULL) {
-            p->err =
-                "failed to parse variable name or memory allocation failed";
+            p->err = "out of memory";
             return NAN;
         }
         p->s = skip_ws(p->s);
@@ -1699,8 +1703,12 @@ static double parse_statement(Parser* p) {
                 return value;
             }
 
-            set_variable(var_name, value);
+            bool stored = set_variable(var_name, value);
             free(var_name);
+            if (!stored) {
+                p->err = "out of memory";
+                return NAN;
+            }
             return value;
         } else {
             free(var_name);
@@ -1812,7 +1820,10 @@ int g2basic_parse(const char* input, double* result, const char** error) {
             return 1;  // Line deleted
         } else {
             // Line number followed by statement - store the line
-            insert_program_line((int)line_num, p);
+            if (!insert_program_line((int)line_num, p)) {
+                *error = "out of memory";
+                return -1;
+            }
             *result = line_num;
             return 2;  // Line stored
         }

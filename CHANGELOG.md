@@ -5,6 +5,20 @@ All notable changes to G2Basic are recorded here. The format is based on
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) as
 described in [versioning](docs/versioning.md).
 
+## [0.3.1] - 2026-12-16
+
+### Fixed
+- Replacing a program line when memory runs out keeps the old line;
+  previously it was deleted. Storing a line that does not fit now fails with
+  `out of memory` (return value -1) instead of reporting success.
+- Assignments, `FOR`, and `INPUT` fail with `out of memory` when a new variable
+  cannot be allocated, instead of silently leaving it undefined. A failed
+  `INPUT` assigns none of its variables.
+
+### Changed
+- Every allocation failure reports `out of memory`; the previous messages,
+  such as `memory allocation failed for FOR loop`, are gone.
+
 ## [0.3.0] - 2026-12-16
 
 ### Changed

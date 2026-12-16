@@ -181,8 +181,10 @@ registers `millis()` to read its uptime clock.
   thread-safe. Do not call it from interrupt handlers.
 - **Heap use.** Variables, functions, program lines, and loop and subroutine
   frames are allocated with `calloc`. Nothing limits their number except
-  memory. An allocation failure while storing a line or assigning a variable is
-  silently ignored.
+  memory. When an allocation fails, the line or statement fails with
+  `out of memory` and existing state stays as it was: replacing a program line
+  keeps the old line, a failed assignment leaves the variable undefined, and a
+  failed `INPUT` assigns none of its variables.
 - **Stack use.** Expressions are parsed recursively. `G2BASIC_MAX_NESTING`
   (default 8 when embedded, 32 standalone) bounds the nesting of parentheses,
   unary signs, function calls, and `IF ... THEN` statements per line; deeper
